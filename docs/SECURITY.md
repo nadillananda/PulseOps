@@ -1,0 +1,61 @@
+# Security
+
+PulseOps shows details about your servers, so it is locked down by default. This page lists how
+each part of the security checklist is handled and what you still need to do when you deploy it.
+
+## Deploying safely
+
+1. Keep the default `PULSEOPS_HOST=127.0.0.1`. To reach it from elsewhere, put it behind a reverse
+   proxy with HTTPS (nginx, Caddy) and set `PULSEOPS_SECURE_COOKIES=1` and `PULSEOPS_PUBLIC_URL`.
+2. Put secrets only in the environment or in `.env` (ignored by git, should be `chmod 600`).
+3. Give the monitored database a **read-only monitoring user** (below), never the app's own user.
+4. Create the first admin with `pulseops users add <name> --role admin`. There is no sign-up page.
+
+### Read-only database user
+
+PostgreSQL (`pg_monitor` can read `pg_stat_activity` for all sessions, nothing else):
+
+```sql
+CREATE ROLE pulseops_monitor LOGIN PASSWORD '<strong password>' CONNECTION LIMIT 2;
+GRANT pg_monitor TO pulseops_monitor;
+```
+
+MySQL (`PROCESS` lets it read global status; it gets no table access):
+
+```sql
+CREATE USER 'pulseops_monitor'@'localhost' IDENTIFIED BY '<strong password>' WITH MAX_USER_CONNECTIONS 2;
+GRANT PROCESS ON *.* TO 'pulseops_monitor'@'localhost';
+```
+
+PulseOps also opens every session read-only (`default_transaction_read_only` on PostgreSQL,
+`SET SESSION TRANSACTION READ ONLY` on MySQL) with a 3 s statement timeout, and only ever runs
+fixed queries.
+
+## Checklist
+
+| # | Item | How it is handled |
+|---|---|---|
+| 1 | Safe API key | PulseOps uses no third-party API keys. The only secret it reads is `PULSEOPS_DB_URL`, from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print it with the password replaced by `***` (`redact_url`). |
+| 2 | Don't publish `.env` | `.gitignore` excludes `.env` and `.env.*`; only `.env.example` with placeholders is committed. PulseOps warns at start-up if `.env` is readable by other users. |
+| 3 | No hard-coded secrets | No passwords, tokens or keys in the code. Session, CSRF and reset tokens come from `secrets.token_urlsafe`. Demo and test accounts are created at run time with random passwords. |
+| 4 | Check git for secrets | The repository was scanned before each push (patterns for keys, tokens, private keys, passwords, connection strings with credentials, `.env`/`.db` files). Run it again before you push, e.g. `gitleaks detect` or `git grep -nIE "(password|secret|token|api[_-]?key)\s*[:=]"`. |
+| 5 | Debug mode off | `FastAPI(debug=False)`. `/docs` and `/openapi.json` are off unless `PULSEOPS_API_DOCS=1`. The `Server` header is not sent. |
+| 6 | Errors don't leak | Unexpected errors return `{"detail": "Something went wrong."}` with status 500; the details go only to the server log. Validation errors name the field but never echo the submitted value (so a password can't come back in a response). Sign-in failures always say "Incorrect username or password." |
+| 7 | Input validation | Every request body is a Pydantic model with `extra="forbid"`, length limits and patterns (usernames `^[A-Za-z0-9_.-]{3,32}$`, passwords 12–128 characters, reset tokens 20–128 URL-safe characters). Query parameters have ranges and patterns (metric names, `limit` 1–200, `minutes` ≤ 2 880, at most 24 series). Settings are validated at start-up. |
+| 8 | Sanitize input | Unknown fields are rejected (no mass assignment: a viewer can't send `role`). Search text is length-limited and its `%` and `_` are escaped before use in `LIKE`. Log lines from the access log are parsed into numbers and normalised routes; nothing is executed. |
+| 9 | Anti SQL injection | Every query uses `?` placeholders; no user input is ever formatted into SQL. Tests send classic injection strings to search and filters. The database sampler runs only fixed queries. |
+| 10 | Anti XSS | The UI never uses `innerHTML` with data: every element is built with `textContent`. A strict Content-Security-Policy allows only same-origin scripts and styles, with no inline code (`script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'`). Also sent: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`, and HSTS when secure cookies are on. |
+| 11 | Server-side auth | Every API route except `/api/health` depends on `require_user`, which looks the session up in the database. The dashboard page itself redirects to `/login` on the server. The live stream re-checks the session every 30 s and closes when it ends. |
+| 12 | Check user access | Roles are checked on the server for each request (`require_admin` for all `/api/users` routes). Hiding the Users page in the UI is only cosmetic. Disabled users can't sign in, and their sessions end at once. |
+| 13 | Admin role is safe | There is no public sign-up; the first admin is created from the CLI. An admin can't demote, disable or delete themself, and the last active admin can't be removed. Role changes, deletions and reset links are logged. Changing a user's role or status signs them out everywhere. |
+| 14 | Don't publish the DB | The SQLite file lives in `data/` (git-ignored, along with `*.db`, `*.db-wal`, `*.db-shm`). It is never served over HTTP: only `pulseops/static/` is mounted. The server binds to `127.0.0.1` by default. |
+| 15 | Tight DB permissions | PulseOps creates its data folder `0700` and database file `0600`, and runs with `umask 077`. The monitored database is accessed with a read-only monitoring user and read-only sessions (above). |
+| 16 | Hash passwords | Argon2id (`argon2-cffi`, library defaults), rehashed on sign-in when the parameters change. Unknown usernames are checked against a dummy hash so timing doesn't reveal which accounts exist. Passwords must be 12–128 characters, differ from the username and use at least 4 different characters. |
+| 17 | Safe sessions | Random 256-bit tokens; only their sha256 is stored. Cookie is `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `PULSEOPS_SECURE_COOKIES=1`. A new session is issued at sign-in (no fixation). Sessions end after 12 h idle or 7 days. Unsafe requests need the per-session CSRF token (`X-CSRF-Token`), and are refused when their `Origin` is another site. Sign-in is throttled: 5 failures per account and IP, 20 per IP, in 15 minutes. Users can sign out all other devices. |
+| 18 | Safe password reset | Only an admin can create a reset link (`pulseops users reset` or the Users page). The token is random, stored hashed, valid for 30 minutes, works once and cancels older links. It travels in the URL **fragment** (`/reset#token=…`), which browsers never send to servers or in `Referer`, and the page removes it from the address bar. A successful reset ends all the user's sessions. Failed attempts count toward the throttle. |
+| 19 | Limit file upload | PulseOps has **no file upload feature**. All request bodies are capped at 64 KB (413 beyond that), checked on `Content-Length` and while streaming. |
+| 20 | Scan uploaded files | Not applicable: no files are accepted. If uploads are added later, they must be size-limited, type-checked by content (not extension), stored outside `static/`, and scanned (e.g. ClamAV) before use. |
+
+## Reporting a problem
+
+Please open a private security advisory on the GitHub repository instead of a public issue.

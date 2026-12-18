@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pulseops"
+version = "0.2.0"
+description = "Local monitoring platform that collects system, API and database metrics and predicts incidents."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "psutil>=5.9",
+    "argon2-cffi>=23.1",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+mysql = ["PyMySQL>=1.1"]
+dev = ["pytest>=7", "httpx>=0.27"]
+
+[project.scripts]
+pulseops = "pulseops.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pulseops*"]
+
+[tool.setuptools.package-data]
+pulseops = ["static/*", "static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

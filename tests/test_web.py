@@ -1,0 +1,195 @@
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pulseops.config import Settings
+from pulseops.web import create_app
+
+ADMIN_PW = "admin password 123"
+VIEWER_PW = "viewer password 123"
+
+
+@pytest.fixture
+def app():
+    app = create_app(Settings(data_file=":memory:"), background=False)
+    app.state.accounts.create_user("root", ADMIN_PW, "admin")
+    app.state.accounts.create_user("viewer", VIEWER_PW, "viewer")
+    now = time.time()
+    app.state.store.insert_metrics(now - 5, {"cpu.percent": 20.0, "api.route_p95_ms:GET /users/:id": 80.0})
+    app.state.store.insert_metrics(now, {"cpu.percent": 25.0})
+    return app
+
+
+@pytest.fixture
+def anon(app):
+    with TestClient(app) as client:
+        yield client
+
+
+def sign_in(app, username, password):
+    client = TestClient(app)
+    r = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    client.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+    return client
+
+
+@pytest.fixture
+def admin(app):
+    return sign_in(app, "root", ADMIN_PW)
+
+
+@pytest.fixture
+def viewer(app):
+    return sign_in(app, "viewer", VIEWER_PW)
+
+
+# Authentication
+
+def test_data_requires_sign_in(anon):
+    for path in ["/api/metrics/latest", "/api/metrics/series?name=cpu.percent", "/api/incidents",
+                 "/api/rules", "/api/users", "/api/auth/me", "/api/stream"]:
+        assert anon.get(path).status_code == 401, path
+
+
+def test_dashboard_redirects_to_login(anon):
+    r = anon.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert anon.get("/login").status_code == 200
+
+
+def test_login_sets_hardened_cookie(app):
+    r = TestClient(app).post("/api/auth/login", json={"username": "root", "password": ADMIN_PW})
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie and "path=/" in cookie
+    assert r.json()["user"] == {"id": 1, "username": "root", "role": "admin"}
+
+
+def test_wrong_and_unknown_user_look_identical(anon):
+    a = anon.post("/api/auth/login", json={"username": "root", "password": "wrong password"})
+    b = anon.post("/api/auth/login", json={"username": "ghost", "password": "wrong password"})
+    assert a.status_code == b.status_code == 401
+    assert a.json() == b.json()
+
+
+def test_login_is_throttled(anon):
+    for _ in range(5):
+        anon.post("/api/auth/login", json={"username": "root", "password": "wrong password"})
+    r = anon.post("/api/auth/login", json={"username": "root", "password": ADMIN_PW})
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+
+
+def test_logout_ends_session(admin):
+    assert admin.post("/api/auth/logout").status_code == 200
+    assert admin.get("/api/auth/me").status_code == 401
+
+
+# CSRF and origin checks
+
+def test_changes_need_csrf_token(admin):
+    del admin.headers["X-CSRF-Token"]
+    assert admin.post("/api/auth/logout").status_code == 403
+    admin.headers["X-CSRF-Token"] = "forged"
+    assert admin.post("/api/auth/logout").status_code == 403
+
+
+def test_cross_site_origin_is_blocked(admin, anon):
+    assert admin.post("/api/auth/logout", headers={"Origin": "https://evil.example"}).status_code == 403
+    r = anon.post("/api/auth/login", json={"username": "root", "password": ADMIN_PW},
+                  headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
+# Roles
+
+def test_viewer_cannot_manage_users(viewer):
+    assert viewer.get("/api/users").status_code == 403
+    assert viewer.post("/api/users", json={"username": "eve", "password": "x" * 20}).status_code == 403
+    assert viewer.patch("/api/users/2", json={"role": "admin"}).status_code == 403
+
+
+def test_role_cannot_be_smuggled_into_other_requests(viewer):
+    r = viewer.post("/api/auth/password", json={
+        "current_password": VIEWER_PW, "new_password": "a new password 1", "role": "admin"})
+    assert r.status_code == 422
+
+
+def test_admin_manages_users(admin):
+    r = admin.post("/api/users", json={"username": "carol", "password": "carol password 1", "role": "viewer"})
+    assert r.status_code == 201
+    carol = r.json()["id"]
+    assert admin.patch(f"/api/users/{carol}", json={"role": "admin"}).json()["role"] == "admin"
+    assert admin.delete(f"/api/users/{carol}").status_code == 204
+    assert admin.delete(f"/api/users/{carol}").status_code == 404
+
+
+def test_admin_cannot_lock_themselves_out(admin):
+    assert admin.patch("/api/users/1", json={"role": "viewer"}).status_code == 400
+    assert admin.delete("/api/users/1").status_code == 400
+
+
+def test_password_reset_flow(app, admin, anon):
+    link = admin.post("/api/users/2/reset-link").json()["url"]
+    assert "/reset#token=" in link
+    token = link.split("#token=")[1]
+    assert anon.post("/api/auth/reset", json={"token": token, "new_password": "fresh password 99"}).status_code == 200
+    assert anon.post("/api/auth/reset", json={"token": token, "new_password": "fresh password 98"}).status_code == 400
+    assert sign_in(app, "viewer", "fresh password 99")
+
+
+# Input handling and leaks
+
+def test_validation_errors_do_not_echo_input(anon):
+    r = anon.post("/api/auth/login", json={"username": "", "password": "super-secret-value"})
+    assert r.status_code == 422
+    assert "super-secret-value" not in r.text
+
+
+def test_metric_series_validation(admin):
+    assert admin.get("/api/metrics/series?name=cpu.percent").json()["cpu.percent"][-1][1] == 25.0
+    route = admin.get("/api/metrics/series", params={"name": "api.route_p95_ms:GET /users/:id"}).json()
+    assert len(route["api.route_p95_ms:GET /users/:id"]) == 1
+    assert admin.get("/api/metrics/series?name=%00bad").status_code == 422
+    assert admin.get("/api/metrics/series?" + "&".join(["name=a"] * 25)).status_code == 422
+
+
+def test_incident_filters_are_validated(admin):
+    assert admin.get("/api/incidents?status=open&q=cpu").json() == {"items": [], "total": 0}
+    assert admin.get("/api/incidents?status=bogus").status_code == 422
+    assert admin.get("/api/incidents?limit=10000").status_code == 422
+
+
+def test_internal_errors_are_generic(app, admin, monkeypatch):
+    def boom():
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(app.state.store, "latest", boom)
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies = admin.cookies
+    r = client.get("/api/metrics/latest")
+    assert r.status_code == 500
+    assert "secret internal detail" not in r.text and "Traceback" not in r.text
+
+
+def test_large_bodies_rejected(anon):
+    r = anon.post("/api/auth/login", content=b"x" * 70_000, headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
+
+
+def test_security_headers(anon):
+    r = anon.get("/login")
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    assert "server" not in r.headers or "uvicorn" not in r.headers["server"].lower()
+
+
+def test_api_docs_hidden_by_default(anon):
+    assert anon.get("/docs").status_code == 404
+    assert anon.get("/openapi.json").status_code == 404
+
+
+def test_health_is_public_and_minimal(anon):
+    assert anon.get("/api/health").json() == {"status": "ok"}

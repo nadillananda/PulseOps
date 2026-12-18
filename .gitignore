@@ -1,0 +1,31 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+
+# Secrets: only the example file is committed
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# PulseOps data (SQLite database, demo logs)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
