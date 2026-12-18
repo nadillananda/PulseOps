@@ -214,3 +214,21 @@ def test_rise_is_measured_from_the_lowest_point():
     causes = db_causes(series, conns)
     assert causes[0].app == "checkout-api - app@10.0.0.5" and causes[0].increase == 50
     assert causes[0].share == pytest.approx(50 / 52)
+
+
+def test_cause_of_the_peak_is_kept_while_the_surge_is_released(store):
+    answers = iter([
+        [Cause("checkout-api", "connections", 57, 0.88), Cause(None, "connections", 8, 0.12)],
+        [Cause("order-worker", "connections", 5, 0.42), Cause(None, "connections", 4, 0.33)],  # mostly gone
+        [Cause("batch", "connections", 120, 0.9), Cause(None, "connections", 13, 0.1)],  # a bigger, new rise
+    ])
+    for i in range(13):
+        store.insert_metrics(NOW - 60 + i * 5, {"db.connections_percent": 97.0})
+    rule = next(r for r in DEFAULT_RULES if r.kind == "db_connections")
+    engine = IncidentEngine(store, rules=[rule], attribute=lambda kind, now: next(answers))
+    engine.run_once(NOW)
+    incident_id = store.open_incident("db_connections")["id"]
+    engine.run_once(NOW + 1)
+    assert store.incident_causes(incident_id)[0]["app"] == "checkout-api"
+    engine.run_once(NOW + 2)
+    assert store.incident_causes(incident_id)[0]["app"] == "batch"

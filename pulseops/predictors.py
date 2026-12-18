@@ -249,10 +249,17 @@ class IncidentEngine:
             return
         if not causes:
             return
-        # Once the culprit exits, a fresh look no longer sees it. Keep the clear answer we had.
-        if not is_clear(causes) and is_clear([Cause.from_row(r) for r in self.store.incident_causes(incident_id)]):
+        # Once the culprit exits, or the surge is being released, a fresh look sees little of it.
+        # Keep the clear answer we had unless the new one is clear and explains a rise as big.
+        saved = [Cause.from_row(r) for r in self.store.incident_causes(incident_id)]
+        if is_clear(saved) and (not is_clear(causes) or _rise(causes) < 0.5 * _rise(saved)):
             return
         self.store.set_incident_causes(incident_id, [(c.app, c.metric, c.increase, c.share) for c in causes], now)
+
+
+def _rise(causes: Sequence[Cause]) -> float:
+    """Size of the rise a set of causes explains (its apps plus System & other)."""
+    return sum(c.increase for c in causes)
 
 
 async def predictor_loop(engine: IncidentEngine, interval: float) -> None:
