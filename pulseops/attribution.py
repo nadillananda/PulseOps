@@ -62,10 +62,11 @@ def memory_causes(totals: Sequence[Tuple[float, float, Optional[float]]],
     """Totals are (ts, used MB, cpu %) per scan; apps are (ts, rss MB, cpu %) at the same timestamps."""
     if len(totals) < 2:
         return []
-    t0, t1 = totals[0][0], totals[-1][0]
+    low = _trough([(t, used) for t, used, _ in totals])
+    t0, t1 = low[0], totals[-1][0]
     baseline = {app: _at(points, t0) for app, points in apps.items()}
     current = {app: _at(points, t1) for app, points in apps.items()}
-    return share_of_rise(baseline, current, totals[-1][1] - totals[0][1], "memory")
+    return share_of_rise(baseline, current, totals[-1][1] - low[1], "memory")
 
 
 def cpu_causes(totals: Sequence[Tuple[float, float, Optional[float]]],
@@ -89,15 +90,23 @@ def db_causes(series: Mapping[str, Sequence[Tuple[float, float]]],
     """Connections per client group (application, user, host) against the total's rise."""
     if len(connections) < 2:
         return []
-    t0, t1 = connections[0][0], connections[-1][0]
+    low = _trough(connections)
+    t0, t1 = low[0], connections[-1][0]
     baseline, current = {}, {}
     for name, points in series.items():
         label = name[len(CLIENTS_PREFIX):]
-        if points and points[0][0] <= t0 + tolerance_s:
-            baseline[label] = points[0][1]
+        before = min(points, key=lambda p: abs(p[0] - t0), default=None)
+        if before and abs(before[0] - t0) <= tolerance_s:
+            baseline[label] = before[1]
         if points and points[-1][0] >= t1 - tolerance_s:
             current[label] = points[-1][1]
-    return share_of_rise(baseline, current, connections[-1][1] - connections[0][1], "connections")
+    return share_of_rise(baseline, current, connections[-1][1] - low[1], "connections")
+
+
+def _trough(points: Sequence[Tuple[float, float]]) -> Tuple[float, float]:
+    """The lowest point before the latest one: the rise is measured from there, so a window that
+    starts during an earlier surge (or before a restart) doesn't hide the current one."""
+    return min(points[:-1], key=lambda p: p[1])
 
 
 def _at(points: Sequence[Tuple[float, float, float]], ts: float) -> float:

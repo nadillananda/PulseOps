@@ -27,12 +27,30 @@ pulseops users add admin --role admin     # asks for a password (12+ characters)
 pulseops run                              # http://127.0.0.1:8000
 ```
 
-Try it with demo data (a memory leak, latency spikes and a connection surge):
+Try it with demo data first. The demo machine has a recurring problem for every feature: a
+memory leak in `node api-server.js` (and an early *Memory leak in …* warning after each restart),
+API latency spikes, a CPU burst from `python report.py` every 20 min, and `checkout-api` filling the
+database connection pool every 15 min. Each incident names its likely cause.
 
 ```bash
 pulseops users add admin --role admin --data-file data/demo.db
 pulseops run --simulate --data-file data/demo.db
 ```
+
+### Watching your own machine
+
+`pulseops run` (without `--simulate`) samples the machine it runs on. What to expect:
+
+- **System** and **Apps** fill in straight away. Growth shows after 5 minutes of history; an app is
+  marked *Growing* after 10 minutes of steady climbing (3 minutes for a fast leak).
+- **API** and **Database** stay empty until you point PulseOps at an access log or a database
+  (see below).
+- Run it as your normal user. Other users' and the system's processes are counted but not read;
+  the Apps page says how many.
+- To see the leak detection work, run `python scripts/leak.py` in another terminal and watch the
+  Apps page: `python leak.py` is marked Growing within a few minutes.
+- Everything stays on your machine: one SQLite file in `data/` (git-ignored), served only on
+  `127.0.0.1`.
 
 ## Data sources
 
@@ -115,6 +133,7 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_SAMPLE_INTERVAL` | `5` | Seconds between samples |
 | `PULSEOPS_PREDICT_INTERVAL` | `15` | Seconds between prediction runs |
 | `PULSEOPS_PROCESS_INTERVAL` | `15` | Seconds between scans of every process (Apps page) |
+| `PULSEOPS_DISK_PATH` | main disk | Folder whose disk is watched. Defaults to `/`, or the data volume `/System/Volumes/Data` on macOS (`/` there is a small read-only system volume) |
 | `PULSEOPS_RETENTION_HOURS` | `48` | How long metrics are kept |
 | `PULSEOPS_ACCESS_LOG` | – | API access log to follow |
 | `PULSEOPS_LOG_FORMAT` | `auto` | `auto`, `json`, `logfmt`, `access` |

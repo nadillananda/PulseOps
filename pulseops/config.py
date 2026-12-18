@@ -51,6 +51,7 @@ class Settings:
     process_interval: float = 15.0  # seconds between scans of every process
     retention_hours: float = 48.0
     collect: bool = True  # sample this machine
+    disk_path: Optional[str] = None  # filesystem to watch; None = the main one (macOS: the data volume)
     simulate: bool = False  # demo data instead of real metrics
     access_log: Optional[str] = None
     log_format: str = "auto"
@@ -74,6 +75,7 @@ class Settings:
             log_format=_env("LOG_FORMAT", cls.log_format),
             latency_unit=_env("LATENCY_UNIT", cls.latency_unit),
             db_url=_env("DB_URL") or None,
+            disk_path=_env("DISK_PATH") or None,
             secure_cookies=_flag("SECURE_COOKIES"),
             public_url=(_env("PUBLIC_URL") or "").rstrip("/") or None,
             api_docs=_flag("API_DOCS"),
@@ -90,5 +92,7 @@ class Settings:
             raise ValueError(f"log format must be one of {', '.join(LOG_FORMATS)}")
         if self.latency_unit not in LATENCY_UNITS:
             raise ValueError(f"latency unit must be one of {', '.join(LATENCY_UNITS)}")
+        if self.disk_path and not os.path.isdir(self.disk_path):
+            raise ValueError(f"PULSEOPS_DISK_PATH {self.disk_path} is not a folder")
         if self.public_url and not self.public_url.startswith(("http://", "https://")):
             raise ValueError("PULSEOPS_PUBLIC_URL must start with http:// or https://")

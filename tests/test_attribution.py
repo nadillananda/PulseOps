@@ -202,3 +202,15 @@ def test_app_leak_resolves_when_the_app_stops_growing(store):
 
 def test_stale_app_data_raises_nothing(store):
     assert app_engine(store, leak_tracker(end=NOW - 3600)).run_once(NOW) == []
+
+
+def test_rise_is_measured_from_the_lowest_point():
+    # The window starts inside an earlier surge (90), drops to 40, then rises to 92 again.
+    conns = [(NOW - 1800, 90.0), (NOW - 900, 40.0), (NOW, 92.0)]
+    series = {
+        "db.clients:checkout-api - app@10.0.0.5": [(NOW - 1800, 66.0), (NOW - 900, 16.0), (NOW, 66.0)],
+        "db.clients:worker - app@10.0.0.6": [(NOW - 1800, 20.0), (NOW - 900, 20.0), (NOW, 22.0)],
+    }
+    causes = db_causes(series, conns)
+    assert causes[0].app == "checkout-api - app@10.0.0.5" and causes[0].increase == 50
+    assert causes[0].share == pytest.approx(50 / 52)

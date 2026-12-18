@@ -101,7 +101,7 @@ def series(rate_mb_per_min, minutes, noise=0.0, step=15.0, start=500.0, seed=0):
 
 def test_growth_is_slope_in_mb_per_min():
     assert growth_per_min(series(38, 15)) == pytest.approx(38)
-    assert growth_per_min(series(38, 0.5)) is None  # too little history
+    assert growth_per_min(series(38, 4)) is None  # too little history to trust a slope
 
 
 def test_steady_leak_is_growing():
@@ -142,14 +142,14 @@ def scan(ts, apps, used=8000.0, cpu=30.0, unreadable=0):
 
 def test_restart_starts_the_trend_again():
     tracker = AppTracker()
-    for i in range(61):  # grows 20 MB/min for 15 min, but restarted 3 min ago
+    for i in range(61):  # grows 20 MB/min for 15 min, but restarted 6 min ago
         t = NOW - 900 + i * 15
-        started = NOW - 180 if t >= NOW - 180 else NOW - 3600
+        started = NOW - 360 if t >= NOW - 360 else NOW - 3600
         rss = 300 + 20 * (t - started) / 60
         tracker.add(scan(t, [("node api.js", rss, started)]))
     stat = tracker.latest.apps[0]
-    assert stat.growth_mb_per_min == pytest.approx(20, rel=0.05)
-    assert not stat.growing  # only 3 minutes since the restart
+    assert stat.growth_mb_per_min == pytest.approx(20, rel=0.05)  # measured since the restart only
+    assert not stat.growing  # only 6 minutes since the restart
 
 
 def test_tracker_marks_leaking_app_and_prunes_old_history():

@@ -163,13 +163,14 @@ its own name.
   totals can exceed real usage; the page says so in a hint. (USS is more exact but slow and needs
   extra permissions.)
 - **Growth** = slope of the app's memory over the last 15 min (the existing `forecast.linear_fit`),
-  in MB/min.
+  in MB/min. Shown once there are 5 min of history; shorter spans give misleading slopes.
 - **Growing** when all are true for 10 min or more: growth ≥ 5 MB/min, at least 70 % of
   intervals went up, and the app didn't restart (if its oldest process is newer than the window,
   the trend starts again). A fast leak (≥ 50 MB/min) needs only 3 min, otherwise acceptance
   criterion 2 (2 GB in 5 min) could never be met.
 - **Share of the rise** for an incident = the app's memory increase over the incident's window
-  (30 min) ÷ the increase in total used memory. Apps that shrank count as 0. If the visible apps
+  (30 min) ÷ the increase in total used memory. The increase is measured from the window's lowest
+  point, so a window that starts during an earlier surge or before a restart doesn't hide the rise. Apps that shrank count as 0. If the visible apps
   explain under 50 % of the rise, the card says *"cause unclear: most of the rise is System & other"*
   rather than blaming the biggest app.
 - **CPU per app** = sum of its processes' CPU %, scaled to the whole machine (0–100 %).

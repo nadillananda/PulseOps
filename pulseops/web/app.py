@@ -93,7 +93,9 @@ def _background_jobs(settings, store, accounts, engine, tracker, db_sampler):
         jobs.append(process_loop(store, processes, tracker, process_interval))
     else:
         if settings.collect:
-            jobs.append(collector_loop(store, SystemSampler(), interval))
+            disk = SystemSampler(settings.disk_path)
+            log.info("watching disk usage of %s", disk.disk_path)
+            jobs.append(collector_loop(store, disk, interval))
             jobs.append(process_loop(store, ProcessSampler(), tracker, process_interval))
         if db_sampler:
             log.info("monitoring database %s", db_sampler.safe_url)

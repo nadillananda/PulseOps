@@ -29,6 +29,7 @@ UNKNOWN = "unknown"
 
 HISTORY_S = 30 * 60  # kept in memory: the memory incident's attribution window
 GROWTH_WINDOW_S = 15 * 60
+GROWTH_MIN_SPAN_S = 5 * 60  # shorter histories give wild slopes (a tab opening reads as +500 MB/min)
 GROWING_MIN_MB_PER_MIN = 5.0
 GROWING_MIN_UP = 0.7  # share of intervals that went up
 GROWING_MIN_SPAN_S = 10 * 60
@@ -289,9 +290,9 @@ def growth_points(points: Sequence[Tuple[float, float]], now: float, started_ts:
     return [p for p in points if p[0] >= since]
 
 
-def growth_per_min(points: Sequence[Tuple[float, float]]) -> Optional[float]:
+def growth_per_min(points: Sequence[Tuple[float, float]], min_span_s: float = GROWTH_MIN_SPAN_S) -> Optional[float]:
     """Slope of memory over time in MB/min, or None with too little history."""
-    if len(points) < 4 or points[-1][0] - points[0][0] < 60:
+    if len(points) < 4 or points[-1][0] - points[0][0] < min_span_s:
         return None
     try:
         return linear_fit(points).slope * 60.0
@@ -301,7 +302,7 @@ def growth_per_min(points: Sequence[Tuple[float, float]]) -> Optional[float]:
 
 def is_growing(points: Sequence[Tuple[float, float]]) -> bool:
     """A steady climb: fast enough, mostly upward steps, and long enough to not be a blip."""
-    growth = growth_per_min(points)
+    growth = growth_per_min(points, min_span_s=FAST_MIN_SPAN_S)
     if growth is None or growth < GROWING_MIN_MB_PER_MIN:
         return False
     steps = [b[1] - a[1] for a, b in zip(points, points[1:])]

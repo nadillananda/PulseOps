@@ -1,10 +1,11 @@
 """Synthetic metrics for the demo mode (`pulseops run --simulate`).
 
-The fake machine has three recurring problems so every rule gets exercised:
-a memory leak that climbs from 50% to 99% and restarts, a 90-second API slow-down
-every 10 minutes, and a database connection pool that fills up during the slow-down.
-The leak is "node api-server.js" and the connection surge is "checkout-api", so the
-likely-cause features have a culprit to find.
+The fake machine has recurring problems so the rules and their likely causes get exercised:
+
+- a memory leak in "node api-server.js" that climbs from 50% to 99% and restarts (~27 min);
+- a 90-second API slow-down every 10 minutes, worst on POST /api/checkout;
+- a CPU burst every 20 minutes from a 4-minute "python report.py" job;
+- connections from "checkout-api" piling up to the database limit every 15 minutes.
 """
 from __future__ import annotations
 
@@ -22,6 +23,9 @@ class SimulatedSampler:
     LEAK_RATE = 0.03  # percent per second
     LEAK_CYCLE_S = (99.0 - LEAK_START) / LEAK_RATE
     SPIKE_EVERY_S, SPIKE_START_S, SPIKE_LEN_S = 600, 480, 90
+    BURST_EVERY_S, BURST_START_S, BURST_LEN_S, BURST_RAMP_S = 1200, 600, 270, 30
+    PILEUP_EVERY_S, PILEUP_START_S, PILEUP_RAMP_S, PILEUP_HOLD_S = 900, 120, 240, 75
+    BURST_CPU = 95.0
     DB_MAX_CONNECTIONS = 100
 
     # (route, normal p95 in ms, how much it grows during a spike)
@@ -41,6 +45,32 @@ class SimulatedSampler:
         """How far the leak has pushed memory up, in percent of RAM, at time t."""
         return self.LEAK_RATE * ((t - self.anchor) % self.LEAK_CYCLE_S)
 
+    def burst(self, t: float) -> float:
+        """CPU burst from the report job: 0 when idle, 1 at full load."""
+        phase = (t - self.anchor) % self.BURST_EVERY_S - self.BURST_START_S
+        if not 0 <= phase < self.BURST_LEN_S:
+            return 0.0
+        return min(1.0, phase / self.BURST_RAMP_S, (self.BURST_LEN_S - phase) / self.BURST_RAMP_S)
+
+    def burst_started(self, t: float) -> float:
+        cycle = (t - self.anchor) // self.BURST_EVERY_S
+        return self.anchor + cycle * self.BURST_EVERY_S + self.BURST_START_S
+
+    def cpu_base(self, t: float) -> float:
+        return 28 + 10 * math.sin(t / 40)
+
+    def cpu(self, t: float) -> float:
+        """Machine CPU without noise: the usual load, pushed to ~95 % during a burst."""
+        b = self.burst(t)
+        return self.cpu_base(t) * (1 - b) + self.BURST_CPU * b
+
+    def pileup(self, t: float) -> float:
+        """Connections held by checkout-api: ramps 0 -> 1, holds, then they are released."""
+        phase = (t - self.anchor) % self.PILEUP_EVERY_S - self.PILEUP_START_S
+        if not 0 <= phase < self.PILEUP_RAMP_S + self.PILEUP_HOLD_S:
+            return 0.0
+        return min(1.0, phase / self.PILEUP_RAMP_S)
+
     def sample(self, ts: Optional[float] = None) -> Dict[str, float]:
         t = time.time() if ts is None else ts
         noise = self._rng.gauss
@@ -51,12 +81,14 @@ class SimulatedSampler:
         # 0 outside the slow-down, rising to 1 at its midpoint.
         phase = since % self.SPIKE_EVERY_S - self.SPIKE_START_S
         bump = math.sin(math.pi * phase / self.SPIKE_LEN_S) if 0 <= phase < self.SPIKE_LEN_S else 0.0
+        pile = self.pileup(t)
         p95 = max(5.0, 140 * (1 + 5 * bump) + noise(0, 9))
-        connections = round(min(self.DB_MAX_CONNECTIONS, 38 + 6 * math.sin(t / 70) + 50 * bump + noise(0, 1.5)))
-        active = round(connections * (0.25 + 0.5 * bump))
+        connections = round(min(self.DB_MAX_CONNECTIONS,
+                                38 + 6 * math.sin(t / 70) + 10 * bump + 60 * pile + noise(0, 1.5)))
+        active = round(connections * (0.25 + 0.5 * max(bump, pile)))
 
         metrics = {
-            "cpu.percent": _clamp(28 + 10 * math.sin(t / 40) + noise(0, 4)),
+            "cpu.percent": _clamp(self.cpu(t) + noise(0, 4 * (1 - self.burst(t)) + 1.5)),
             "mem.percent": _clamp(mem),
             "mem.available_mb": max(0.0, (100 - mem) / 100 * 16384),
             "swap.percent": 4.0 + max(0.0, mem - 90) * 2,
@@ -73,7 +105,7 @@ class SimulatedSampler:
             "db.unreachable": 0.0,
             "db.connections": float(connections),
             "db.connections_active": float(active),
-            "db.connections_idle_in_tx": float(round(1 + 6 * bump)),
+            "db.connections_idle_in_tx": float(round(1 + 6 * bump + 20 * pile)),
             "db.connections_waiting": float(round(8 * bump)),
             "db.max_connections": float(self.DB_MAX_CONNECTIONS),
             "db.connections_percent": 100 * connections / self.DB_MAX_CONNECTIONS,
@@ -83,8 +115,8 @@ class SimulatedSampler:
             metrics[f"api.route_p95_ms:{route}"] = max(1.0, base * (1 + spike * bump) + noise(0, base * 0.06))
         # ...and the checkout service is the one that grabs extra connections.
         clients = {
-            "checkout-api - app@10.0.0.12": 16 + 3 * math.sin(t / 70) + 46 * bump,
-            "order-worker - app@10.0.0.13": 12 + 3 * math.sin(t / 70) + 4 * bump,
+            "checkout-api - app@10.0.0.12": 16 + 3 * math.sin(t / 70) + 7 * bump + 56 * pile,
+            "order-worker - app@10.0.0.13": 12 + 3 * math.sin(t / 70) + 3 * bump + 4 * pile,
             "admin-panel - admin@10.0.0.20": 6.0,
             "psql - dba@local": 2.0,
         }
@@ -147,8 +179,13 @@ class SimulatedProcessSampler:
                 procs.append(Proc(pid=1000 + index * 100 + i, name=name if i == 0 or count == 1 else f"{name} {i}",
                                   app=app, rss_mb=rss * part, cpu_percent=app_cpu * part, started_ts=started + i,
                                   user="demo"))
+        burst = self.system.burst(t)
+        if burst > 0:  # the report job only exists while it runs
+            job_cpu = burst * (self.system.BURST_CPU - self.system.cpu_base(t)) + noise(0, 1)
+            procs.append(Proc(pid=4242, name="python3", app="python report.py", rss_mb=180 + 240 * burst,
+                              cpu_percent=max(0.0, job_cpu), started_ts=self.system.burst_started(t), user="demo"))
         used = (self.system.LEAK_START + leak_pct) / 100 * self.TOTAL_MB
-        machine_cpu = _clamp(28 + 10 * math.sin(t / 40) + noise(0, 2))
+        machine_cpu = _clamp(self.system.cpu(t) + noise(0, 2))
         return Scan(t, self.TOTAL_MB, used, machine_cpu, procs, self.UNREADABLE)
 
     def backfill(self, store: Store, tracker: AppTracker, seconds: float, interval: float,

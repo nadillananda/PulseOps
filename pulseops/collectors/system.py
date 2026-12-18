@@ -2,15 +2,26 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from typing import Dict, Optional
 
 import psutil
 
+# On macOS, "/" is a small read-only system snapshot; files live on the data volume.
+# Measuring "/" there shows ~50 % on a nearly full disk.
+MACOS_DATA_VOLUME = "/System/Volumes/Data"
+
+
+def default_disk_path() -> str:
+    if sys.platform == "darwin" and os.path.isdir(MACOS_DATA_VOLUME):
+        return MACOS_DATA_VOLUME
+    return os.path.abspath(os.sep)
+
 
 class SystemSampler:
-    def __init__(self, disk_path: str = "/") -> None:
-        self.disk_path = disk_path
+    def __init__(self, disk_path: Optional[str] = None) -> None:
+        self.disk_path = disk_path or default_disk_path()
         psutil.cpu_percent(None)  # the first reading is always 0, so take it now
         self._last_net = psutil.net_io_counters()
         self._last_ts = time.time()
