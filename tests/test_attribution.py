@@ -151,3 +151,54 @@ def test_attribution_failure_does_not_break_incidents(store):
     engine = IncidentEngine(store, rules=DEFAULT_RULES[:1], attribute=broken)
     assert engine.run_once(NOW) == [("opened", "memory_exhaustion")]
     assert store.incidents()[0][0]["causes"] == []
+
+
+# ------------------------------------------------------------------ A16: app leak far from the limit
+
+def leak_tracker(rate_mb_per_step=15.0, used=6000.0, steps=61, end=NOW):
+    """'leaky' climbs `rate_mb_per_step` every 15 s; total memory moves with it."""
+    tracker = AppTracker()
+    for i in range(steps):
+        t = end - (steps - 1 - i) * 15
+        tracker.add(scan(t, used + rate_mb_per_step * i, [("leaky", 300 + rate_mb_per_step * i, 1), ("chrome", 2300, 5)]))
+    return tracker
+
+
+def app_engine(store, tracker):
+    return IncidentEngine(store, rules=[], resolve_after_s=60, apps=lambda: tracker.latest)
+
+
+def test_fast_leak_far_from_limit_opens_app_leak_incident(store):
+    tracker = leak_tracker()  # 60 MB/min = 3.6 GB/h, over 10 % of 16 GB per hour; memory at ~43 %
+    assert app_engine(store, tracker).run_once(NOW) == [("opened", "app_leak:leaky")]
+    incident = store.open_incident("app_leak:leaky")
+    assert incident["title"] == "Memory leak in leaky" and incident["severity"] == "warning"
+    assert "growing 60 MB/min" in incident["message"] and "memory reaches 95%" in incident["message"]
+    expected_eta = (0.95 * 16000 - (6000 + 15 * 60)) / 1.0  # MB left / MB per second
+    assert incident["eta_seconds"] == pytest.approx(expected_eta, rel=0.02)
+
+
+def test_slow_growth_is_no_app_leak(store):
+    tracker = leak_tracker(rate_mb_per_step=2.0)  # 8 MB/min: Growing, but only 3 % of RAM per hour
+    assert next(s for s in tracker.latest.apps if s.app == "leaky").growing
+    assert app_engine(store, tracker).run_once(NOW) == []
+
+
+def test_no_app_leak_while_memory_exhaustion_is_open(store):
+    store.create_incident("memory_exhaustion", "system", "warning", "Memory exhaustion", "x", 600, 80, now=NOW)
+    assert app_engine(store, leak_tracker()).run_once(NOW) == []
+
+
+def test_app_leak_resolves_when_the_app_stops_growing(store):
+    tracker = leak_tracker()
+    engine = app_engine(store, tracker)
+    engine.run_once(NOW)
+    for i in range(1, 70):  # flat for the next ~17 minutes
+        tracker.add(scan(NOW + i * 15, 6900, [("leaky", 1200, 1), ("chrome", 2300, 5)]))
+    later = NOW + 69 * 15
+    assert engine.run_once(later) == [("resolved", "app_leak:leaky")]
+    assert store.incidents(status="resolved")[0][0]["title"] == "Memory leak in leaky"
+
+
+def test_stale_app_data_raises_nothing(store):
+    assert app_engine(store, leak_tracker(end=NOW - 3600)).run_once(NOW) == []

@@ -6,7 +6,7 @@ import logging
 import statistics
 import time
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from pulseops.attribution import Cause, is_clear
 from pulseops.forecast import Point, bucketize, forecast_threshold, humanize_seconds
@@ -58,7 +58,24 @@ class AnomalyRule:
     source: str = "api"
 
 
-AnyRule = Union[Rule, AnomalyRule]
+@dataclass(frozen=True)
+class AppLeakRule:
+    """One app climbing fast while total memory is still far from its limit: an early leak warning.
+
+    Fires for an app marked Growing that would add `min_ram_share_per_hour` of all RAM within an
+    hour. Not while a memory exhaustion incident is open: that one already names the app.
+    """
+
+    kind_prefix: str = "app_leak:"
+    min_ram_share_per_hour: float = 0.10
+    limit_percent: float = 95.0  # where memory_exhaustion draws the line, for the ETA
+    source: str = "system"
+    metric: str = "app.rss_mb"
+    unit: str = " MB"
+
+
+AnyRule = Union[Rule, AnomalyRule, AppLeakRule]
+APP_LEAK = AppLeakRule()
 
 DEFAULT_RULES: Tuple[AnyRule, ...] = (
     Rule("memory_exhaustion", "Memory exhaustion", "mem.percent", 95.0,
@@ -145,10 +162,35 @@ def evaluate_rule(rule: AnyRule, points: Sequence[Point], now: float) -> Optiona
     return evaluate(rule, points, now)
 
 
+def evaluate_app_leaks(rule: AppLeakRule, snapshot, now: float) -> Dict[str, Tuple[str, Finding]]:
+    """kind -> (title, finding) for every app leaking fast enough. `snapshot` is the latest app scan."""
+    if snapshot is None or now - snapshot.ts > STALE_AFTER_S or not snapshot.total_mb:
+        return {}
+    out: Dict[str, Tuple[str, Finding]] = {}
+    for app in snapshot.apps:
+        growth = app.growth_mb_per_min
+        if not app.growing or growth is None or growth * 60 < rule.min_ram_share_per_hour * snapshot.total_mb:
+            continue
+        room_mb = rule.limit_percent / 100 * snapshot.total_mb - snapshot.used_mb
+        eta = max(0.0, room_mb / (growth / 60))
+        title = f"Memory leak in {app.app}"
+        message = (f"{title}: it uses {_mb(app.rss_mb)} and is growing {growth:.0f} MB/min "
+                   f"(+{_mb(growth * 60)} per hour) while total memory is "
+                   f"{100 * snapshot.used_mb / snapshot.total_mb:.0f}%; at this rate memory reaches "
+                   f"{rule.limit_percent:.0f}% in ~{humanize_seconds(eta)}.")
+        out[rule.kind_prefix + app.app] = (title, Finding(rule, "warning", message, eta, app.rss_mb))
+    return out
+
+
+def _mb(value: float) -> str:
+    return f"{value / 1024:.1f} GB" if value >= 1024 else f"{value:.0f} MB"
+
+
 class IncidentEngine:
     def __init__(
         self, store: Store, rules: Sequence[AnyRule] = DEFAULT_RULES, resolve_after_s: float = 60.0,
         attribute: Optional[Callable[[str, float], Optional[List[Cause]]]] = None,
+        apps: Optional[Callable[[], object]] = None,
     ) -> None:
         self.store = store
         self.rules = list(rules)
@@ -156,6 +198,8 @@ class IncidentEngine:
         self.resolve_after_s = resolve_after_s
         # (incident kind, now) -> likely causes, or None for kinds without attribution.
         self.attribute = attribute
+        # () -> the latest app snapshot, for app leak incidents. None turns them off.
+        self.apps = apps
 
     def run_once(self, now: Optional[float] = None) -> List[Tuple[str, str]]:
         """Evaluate every rule. Returns what changed, e.g. [("opened", "cpu_overload")]."""
@@ -163,22 +207,37 @@ class IncidentEngine:
         changes: List[Tuple[str, str]] = []
         for rule in self.rules:
             finding = evaluate_rule(rule, self.store.series(rule.metric, now - rule.window_s, now), now)
-            current = self.store.open_incident(rule.kind)
-            if finding and current:
-                self.store.update_incident(
-                    current["id"], finding.severity, finding.message, finding.eta_seconds, finding.value, now)
-                self._attach_causes(current["id"], rule.kind, now)
-                changes.append(("updated", rule.kind))
-            elif finding:
-                incident_id = self.store.create_incident(
-                    rule.kind, rule.source, finding.severity, rule.title, finding.message,
-                    finding.eta_seconds, finding.value, now)
-                self._attach_causes(incident_id, rule.kind, now)
-                changes.append(("opened", rule.kind))
-            elif current and now - current["updated_ts"] >= self.resolve_after_s:
-                self.store.resolve_incident(current["id"], now)
-                changes.append(("resolved", rule.kind))
+            self._apply(rule.kind, rule.source, rule.title, finding, now, changes)
+        if self.apps is not None:
+            self._app_leaks(now, changes)
         return changes
+
+    def _apply(self, kind: str, source: str, title: str, finding: Optional[Finding], now: float,
+               changes: List[Tuple[str, str]]) -> None:
+        current = self.store.open_incident(kind)
+        if finding and current:
+            self.store.update_incident(
+                current["id"], finding.severity, finding.message, finding.eta_seconds, finding.value, now)
+            self._attach_causes(current["id"], kind, now)
+            changes.append(("updated", kind))
+        elif finding:
+            incident_id = self.store.create_incident(
+                kind, source, finding.severity, title, finding.message, finding.eta_seconds, finding.value, now)
+            self._attach_causes(incident_id, kind, now)
+            changes.append(("opened", kind))
+        elif current and now - current["updated_ts"] >= self.resolve_after_s:
+            self.store.resolve_incident(current["id"], now)
+            changes.append(("resolved", kind))
+
+    def _app_leaks(self, now: float, changes: List[Tuple[str, str]]) -> None:
+        # A memory exhaustion incident already names the culprit; one alert is enough.
+        findings = {} if self.store.open_incident("memory_exhaustion") else \
+            evaluate_app_leaks(APP_LEAK, self.apps(), now)
+        open_kinds = {i["kind"] for i in self.store.incidents(status="open", limit=200)[0]
+                      if i["kind"].startswith(APP_LEAK.kind_prefix)}
+        for kind in sorted(open_kinds | set(findings)):
+            title, finding = findings.get(kind, (None, None))
+            self._apply(kind, APP_LEAK.source, title or "", finding, now, changes)
 
     def _attach_causes(self, incident_id: int, kind: str, now: float) -> None:
         if self.attribute is None:
