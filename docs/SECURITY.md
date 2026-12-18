@@ -63,7 +63,8 @@ PulseOps only observes processes: no kill, signal or priority change exists in t
 name and numbers. Command lines are read only for interpreters, only the script's **file name** is
 kept, and options followed by inline code (`python -c`, `node -e`, `php -r`) are never taken as
 a name, so passwords or tokens on a command line are not stored or shown. Environment variables,
-open files and network connections are never read. Process names are cleaned (control characters
+open files and network connections are never read. On macOS the memory figure comes from
+`proc_pid_rusage` (usage counters only, no access to the process's memory). Process names are cleaned (control characters
 removed, cut to 80 characters) and always shown with `textContent`. The owner (OS user) of a
 process is returned to admins only. With PostgreSQL or MySQL monitoring, the existing monitoring
 grants (`pg_monitor`, `PROCESS`) already allow listing connections by application, user and host.

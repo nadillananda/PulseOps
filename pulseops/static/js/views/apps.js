@@ -87,7 +87,8 @@ export default {
         { key: "history", label: "Last 30 min", render: (r) => (r.other ? "" : spark(r)) },
       ],
     });
-    const hint = h("p", { class: "card-note faint", text: "Memory is resident memory (RSS). Memory shared between processes is "
+    const hint = h("p", { class: "card-note faint", text: "Memory is what each process holds in RAM (on macOS, the same "
+      + "\u201cMemory\u201d figure as Activity Monitor, compressed memory included). Memory shared between processes is "
       + "counted once per process, so app totals can add up to more than the machine really uses." });
     const count = h("span", { class: "num" });
     const listCard = card({ title: "All apps", iconName: "apps", meta: count, body: null, className: "flush" });

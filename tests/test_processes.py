@@ -1,4 +1,5 @@
 import random
+import sys
 import time
 
 import pytest
@@ -140,6 +141,14 @@ def scan(ts, apps, used=8000.0, cpu=30.0, unreadable=0):
     return Scan(ts, 16000.0, used, cpu, procs, unreadable)
 
 
+def test_fast_leak_shows_its_rate_as_soon_as_it_is_flagged():
+    tracker = AppTracker()
+    for i in range(15):  # 3.5 minutes at 200 MB/min
+        tracker.add(scan(NOW - (14 - i) * 15, [("python leak.py", 100 + 50 * i, NOW - 300)]))
+    stat = tracker.latest.apps[0]
+    assert stat.growing and stat.growth_mb_per_min == pytest.approx(200, rel=0.02)
+
+
 def test_restart_starts_the_trend_again():
     tracker = AppTracker()
     for i in range(61):  # grows 20 MB/min for 15 min, but restarted 6 min ago
@@ -184,6 +193,16 @@ def test_real_scan_runs_without_root_and_is_fast():
     assert result.unreadable >= 0
     assert all(p.app and len(p.app) <= 80 for p in result.processes)
     assert took < 0.2 * max(1, len(result.processes) / 500) + 0.3  # PRD: under 200 ms for 500 processes
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS only")
+def test_macos_counts_compressed_memory():
+    import os
+    from pulseops.collectors.processes import _footprint_reader
+
+    read = _footprint_reader()
+    assert read is not None and read(os.getpid()) > 0
+    assert read(1) is None  # launchd belongs to root: unreadable, RSS is used instead
 
 
 def test_overlapping_scan_is_skipped():

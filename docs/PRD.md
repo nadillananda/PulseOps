@@ -161,7 +161,9 @@ its own name.
 
 - **Memory per app** = sum of RSS of its processes. RSS counts shared memory once per process, so
   totals can exceed real usage; the page says so in a hint. (USS is more exact but slow and needs
-  extra permissions.)
+  extra permissions.) On macOS the physical footprint is used instead (`proc_pid_rusage`, no root
+  needed): under memory pressure macOS compresses pages and RSS leaves them out, so a leaking app
+  measured 38 MB of RSS while holding 380 MB. The footprint is Activity Monitor's "Memory" figure.
 - **Growth** = slope of the app's memory over the last 15 min (the existing `forecast.linear_fit`),
   in MB/min. Shown once there are 5 min of history; shorter spans give misleading slopes.
 - **Growing** when all are true for 10 min or more: growth ≥ 5 MB/min, at least 70 % of

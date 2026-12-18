@@ -7,6 +7,8 @@ Nothing here signals, kills or re-prioritises a process.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import ctypes.util
 import logging
 import os
 import re
@@ -146,6 +148,35 @@ def app_for(name: str, exe: Optional[str], cmdline: Callable[[], Sequence[str]],
 
 # ------------------------------------------------------------------ scanning
 
+class _RusageInfoV0(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+        "user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins", "wired_size",
+        "resident_size", "phys_footprint", "proc_start_abstime", "proc_exit_abstime")]
+
+
+def _footprint_reader() -> Optional[Callable[[int], Optional[int]]]:
+    """macOS only: a process's physical footprint, the "Memory" column of Activity Monitor.
+
+    Under memory pressure macOS compresses pages, and RSS leaves those out: a leaking app can show
+    38 MB of RSS while it holds 380 MB. The footprint counts them. Readable without root for this
+    user's processes; returns None where it can't be read, and RSS is used instead.
+    """
+    if sys.platform != "darwin":
+        return None
+    try:
+        libproc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib", use_errno=True)
+        call = libproc.proc_pid_rusage
+        call.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(_RusageInfoV0)]
+        call.restype = ctypes.c_int
+    except (OSError, AttributeError):
+        return None
+
+    def read(pid: int) -> Optional[int]:
+        info = _RusageInfoV0()
+        return info.phys_footprint if call(pid, 0, ctypes.byref(info)) == 0 else None  # 0 = RUSAGE_INFO_V0
+
+    return read
+
 @dataclass(frozen=True)
 class Proc:
     pid: int
@@ -179,6 +210,7 @@ class ProcessSampler:
         self._cores = psutil.cpu_count() or 1
         self._busy = threading.Lock()
         self._slow_warned = False
+        self._footprint = _footprint_reader()
 
     def scan(self, ts: Optional[float] = None) -> Optional[Scan]:
         if not self._busy.acquire(blocking=False):
@@ -207,6 +239,9 @@ class ProcessSampler:
                 continue
             if mem.rss == 0:
                 continue  # kernel threads
+            resident = mem.rss
+            if self._footprint is not None:
+                resident = self._footprint(info["pid"]) or resident
             name = clean_name(info.get("name"))
             app = app_for(name, info.get("exe"), p.cmdline, lambda pid=info["pid"]: _read_cgroup(pid))
             created = info.get("create_time")
@@ -218,7 +253,7 @@ class ProcessSampler:
                 seen[key] = total
                 if key in self._cpu:
                     cpu_pct = max(0.0, total - self._cpu[key]) * cpu_scale
-            procs.append(Proc(info["pid"], name, app, mem.rss / MB, min(cpu_pct, 100.0), created, info.get("username")))
+            procs.append(Proc(info["pid"], name, app, resident / MB, min(cpu_pct, 100.0), created, info.get("username")))
         self._cpu = seen
 
         vm = psutil.virtual_memory()
@@ -337,7 +372,10 @@ class AppTracker:
             stats = []
             for app, (n, rss, cpu, start) in grouped.items():
                 points = growth_points([(t, v) for t, v, _ in self._apps[app]], now, start)
-                stats.append(AppStat(app, n, rss, cpu, start, growth_per_min(points), is_growing(points)))
+                growing = is_growing(points)
+                # A fast leak is flagged after 3 minutes; show its rate then too, not "–" until 5.
+                growth = growth_per_min(points, FAST_MIN_SPAN_S if growing else GROWTH_MIN_SPAN_S)
+                stats.append(AppStat(app, n, rss, cpu, start, growth, growing))
             stats.sort(key=lambda s: s.rss_mb, reverse=True)
             self.latest = Snapshot(now, scan.total_mb, scan.used_mb, scan.cpu_percent, scan.unreadable,
                                    stats, list(scan.processes))
