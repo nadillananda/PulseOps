@@ -31,6 +31,30 @@ CREATE TABLE IF NOT EXISTS incidents (
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_kind ON incidents (kind, resolved_ts);
 
+-- Per-app history: only the biggest, busiest and growing apps of each scan are kept.
+CREATE TABLE IF NOT EXISTS app_samples (
+    ts          REAL NOT NULL,
+    app         TEXT NOT NULL,
+    processes   INTEGER NOT NULL,
+    rss_mb      REAL NOT NULL,
+    cpu_percent REAL NOT NULL,
+    started_ts  REAL
+);
+CREATE INDEX IF NOT EXISTS idx_app_samples_app_ts ON app_samples (app, ts);
+CREATE INDEX IF NOT EXISTS idx_app_samples_ts ON app_samples (ts);
+
+-- Likely causes, saved with the incident so the answer outlives the process. app NULL = System & other.
+CREATE TABLE IF NOT EXISTS incident_causes (
+    incident_id INTEGER NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
+    rank        INTEGER NOT NULL,
+    app         TEXT,
+    metric      TEXT NOT NULL,
+    increase    REAL NOT NULL,
+    share       REAL NOT NULL,
+    captured_ts REAL NOT NULL,
+    PRIMARY KEY (incident_id, rank)
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     username            TEXT NOT NULL UNIQUE COLLATE NOCASE,

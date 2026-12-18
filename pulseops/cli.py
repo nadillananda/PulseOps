@@ -82,6 +82,7 @@ def _run(args: argparse.Namespace, defaults: Settings) -> None:
     settings = Settings(
         data_file=args.data_file, host=args.host, port=args.port, sample_interval=args.interval,
         predict_interval=min(defaults.predict_interval, max(args.interval * 3, 1.0)),
+        process_interval=defaults.process_interval,
         retention_hours=defaults.retention_hours, collect=not args.no_collect, simulate=args.simulate,
         access_log=args.access_log, log_format=args.log_format, latency_unit=args.latency_unit,
         db_url=defaults.db_url, secure_cookies=defaults.secure_cookies, public_url=defaults.public_url,

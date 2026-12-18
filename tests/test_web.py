@@ -3,6 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from pulseops.collectors.processes import Proc, Scan
 from pulseops.config import Settings
 from pulseops.web import create_app
 
@@ -49,7 +50,8 @@ def viewer(app):
 
 def test_data_requires_sign_in(anon):
     for path in ["/api/metrics/latest", "/api/metrics/series?name=cpu.percent", "/api/incidents",
-                 "/api/rules", "/api/users", "/api/auth/me", "/api/stream"]:
+                 "/api/rules", "/api/users", "/api/auth/me", "/api/stream", "/api/incidents/1",
+                 "/api/apps", "/api/apps/series?app=x", "/api/apps/processes?app=x"]:
         assert anon.get(path).status_code == 401, path
 
 
@@ -193,3 +195,82 @@ def test_api_docs_hidden_by_default(anon):
 
 def test_health_is_public_and_minimal(anon):
     assert anon.get("/api/health").json() == {"status": "ok"}
+
+
+# Apps
+
+XSS = "<script>alert(1)</script>"
+
+
+def feed_apps(app, scans=40):
+    now = time.time()
+    for i in range(scans):
+        ts = now - (scans - 1 - i) * 15
+        procs = [Proc(10 + n, "Google Chrome Helper", "Google Chrome", 50.0, 0.2, now - 9999, "alice") for n in range(41)]
+        procs.append(Proc(7, "node", "node api-server.js", 300 + 40 * i, 4.0, now - 9999, "deploy"))
+        procs.append(Proc(8, XSS, XSS, 12.0, 0.0, now - 9999, "mallory"))
+        snap = app.state.apps.add(Scan(ts, 16384.0, 9000.0 + 40 * i, 30.0, procs, 18))
+        app.state.store.insert_app_samples(ts, [(s.app, s.processes, s.rss_mb, s.cpu_percent, s.started_ts)
+                                                for s in snap.apps])
+
+
+def test_apps_before_first_scan(viewer):
+    assert viewer.get("/api/apps").json()["items"] == []
+
+
+def test_apps_list(app, viewer):
+    feed_apps(app)
+    data = viewer.get("/api/apps").json()
+    chrome = next(i for i in data["items"] if i["app"] == "Google Chrome")
+    assert chrome["processes"] == 41  # acceptance 3: one row with the right process count
+    assert data["unreadable"] == 18
+    assert data["other_mb"] == pytest.approx(9000 + 40 * 39 - sum(i["rss_mb"] for i in data["items"]), abs=0.5)
+    sizes = [i["rss_mb"] for i in data["items"]]
+    assert sizes == sorted(sizes, reverse=True)  # memory is the default sort
+    growing = viewer.get("/api/apps?growing=1&sort=growth").json()["items"]
+    assert [i["app"] for i in growing] == ["node api-server.js"]
+    assert growing[0]["growth_mb_per_min"] == pytest.approx(160, rel=0.01) and growing[0]["history"]
+    assert [i["app"] for i in viewer.get("/api/apps?q=CHROME").json()["items"]] == ["Google Chrome"]
+    assert any(i["app"] == XSS for i in data["items"])  # returned as plain data; the page renders it as text
+
+
+def test_apps_validation(viewer):
+    assert viewer.get("/api/apps?sort=name").status_code == 422
+    assert viewer.get("/api/apps?limit=0").status_code == 422
+    assert viewer.get("/api/apps?limit=201").status_code == 422
+    assert viewer.get("/api/apps?q=" + "x" * 101).status_code == 422
+    assert viewer.get("/api/apps/series?app=" + "x" * 81).status_code == 422
+    assert viewer.get("/api/apps/series?app=").status_code == 422
+    assert viewer.get("/api/apps/series?app=x&minutes=0").status_code == 422
+    assert viewer.get("/api/apps/series?app=x&minutes=1441").status_code == 422
+    assert viewer.get("/api/apps/processes").status_code == 422
+
+
+def test_app_series_and_processes(app, admin, viewer):
+    feed_apps(app)
+    series = viewer.get("/api/apps/series", params={"app": "node api-server.js", "minutes": 60}).json()
+    assert len(series["rss_mb"]) == 40 and series["rss_mb"][-1][1] == pytest.approx(300 + 40 * 39)
+    procs = viewer.get("/api/apps/processes", params={"app": "Google Chrome"}).json()
+    assert len(procs) == 41 and set(procs[0]) == {"pid", "name", "rss_mb", "cpu_percent", "started_ts"}
+    # The OS user is only shown to admins, and command lines never are.
+    assert admin.get("/api/apps/processes", params={"app": "Google Chrome"}).json()[0]["user"] == "alice"
+
+
+def test_apps_api_is_read_only(admin):
+    for method in ("post", "put", "patch", "delete"):
+        assert getattr(admin, method)("/api/apps/processes?app=x").status_code == 405
+
+
+def test_incident_with_causes(app, viewer):
+    store = app.state.store
+    incident_id = store.create_incident("memory_exhaustion", "system", "critical", "Memory exhaustion",
+                                        "Memory exhaustion: rising.", 540.0, 79.0, now=time.time())
+    store.set_incident_causes(incident_id, [("node api-server.js", "memory", 1100.0, 0.86),
+                                            (None, "memory", 150.0, 0.12)], now=time.time())
+    data = viewer.get(f"/api/incidents/{incident_id}").json()
+    assert data["causes"][0] == {"app": "node api-server.js", "metric": "memory", "increase": 1100.0, "share": 0.86}
+    assert data["causes"][1]["app"] is None
+    assert viewer.get("/api/incidents?status=open").json()["items"][0]["causes"][0]["share"] == 0.86
+    assert viewer.get("/api/incidents/999").status_code == 404
+    assert viewer.get("/api/incidents/0").status_code == 422
+    assert viewer.get("/api/incidents/abc").status_code == 422

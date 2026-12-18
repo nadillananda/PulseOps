@@ -46,6 +46,12 @@ export function formatValue(value, unit = "", digits) {
   return value.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
+/** 820 -> "820 MB", 3174 -> "3.1 GB" */
+export function formatMB(mb) {
+  if (mb == null || Number.isNaN(mb)) return "–";
+  return Math.abs(mb) >= 1024 ? `${formatValue(mb / 1024, "", 1)} GB` : `${formatValue(mb, "", 0)} MB`;
+}
+
 export function timeAgo(ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 45) return "just now";

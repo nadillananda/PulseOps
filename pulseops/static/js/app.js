@@ -6,6 +6,7 @@ import { icon } from "./icons.js";
 import { live } from "./live.js";
 import account from "./views/account.js";
 import apiView from "./views/api-view.js";
+import apps from "./views/apps.js";
 import database from "./views/database.js";
 import incidents from "./views/incidents.js";
 import overview from "./views/overview.js";
@@ -13,7 +14,7 @@ import system from "./views/system.js";
 import users from "./views/users.js";
 
 const NAV = [
-  { group: "Monitor", views: [overview, system, apiView, database, incidents] },
+  { group: "Monitor", views: [overview, system, apps, apiView, database, incidents] },
   { group: "Manage", views: [users, account] },
 ];
 const VIEWS = NAV.flatMap((g) => g.views);
@@ -183,7 +184,7 @@ async function signOut() {
   }
 }
 
-// Command palette: jump to a page, an open incident or an API route.
+// Command palette: jump to a page, an open incident, an API route or an app.
 
 function paletteItems() {
   const items = VIEWS.filter((v) => !v.adminOnly || ctx.me.role === "admin")
@@ -197,21 +198,33 @@ function paletteItems() {
     items.push({ group: "API routes", label: routeName, iconName: "zap", kind: "Route",
       href: `#/api?q=${encodeURIComponent(routeName)}` });
   }
-  items.push({ group: "Actions", label: "Switch light or dark theme", iconName: "sun", kind: "Action", run: toggleTheme });
-  items.push({ group: "Actions", label: "Sign out", iconName: "logout", kind: "Action", run: signOut });
   return items;
 }
 
+const appItem = (a) => ({ group: "Apps", label: a.app, iconName: "apps", kind: a.growing ? "Growing" : "App",
+  href: `#/apps?q=${encodeURIComponent(a.app)}` });
+
+const ACTIONS = [
+  { group: "Actions", label: "Switch light or dark theme", iconName: "sun", kind: "Action", run: toggleTheme },
+  { group: "Actions", label: "Sign out", iconName: "logout", kind: "Action", run: signOut },
+];
+
 function openPalette() {
-  const all = paletteItems();
+  const base = paletteItems();
+  let all = [...base, ...(live.apps?.items || []).map(appItem), ...ACTIONS];
   const list = h("ul", { role: "listbox", id: "palette-list", "aria-label": "Results" });
   let matches = all;
   let active = 0;
-  const search = searchBox({ placeholder: "Type a page, incident or route…", delay: 0, onInput: filter });
+  const search = searchBox({ placeholder: "Type a page, incident, route or app…", delay: 0, onInput: filter });
   search.input.setAttribute("aria-controls", "palette-list");
   const dialog = modal({ title: "Search", body: h("div", {}, search.el, list), wide: true });
   dialog.box.classList.add("palette");
   search.input.focus();
+  // Every app, not just the few on the live stream. Added when it arrives; the list stays usable meanwhile.
+  api("/api/apps?limit=200").then((data) => {
+    all = [...base, ...data.items.map(appItem), ...ACTIONS];
+    if (list.isConnected) filter(search.input.value.trim());
+  }).catch(() => {});
 
   function filter(q) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);

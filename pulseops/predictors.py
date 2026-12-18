@@ -6,8 +6,9 @@ import logging
 import statistics
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
+from pulseops.attribution import Cause, is_clear
 from pulseops.forecast import Point, bucketize, forecast_threshold, humanize_seconds
 from pulseops.store import Store
 
@@ -145,11 +146,16 @@ def evaluate_rule(rule: AnyRule, points: Sequence[Point], now: float) -> Optiona
 
 
 class IncidentEngine:
-    def __init__(self, store: Store, rules: Sequence[AnyRule] = DEFAULT_RULES, resolve_after_s: float = 60.0) -> None:
+    def __init__(
+        self, store: Store, rules: Sequence[AnyRule] = DEFAULT_RULES, resolve_after_s: float = 60.0,
+        attribute: Optional[Callable[[str, float], Optional[List[Cause]]]] = None,
+    ) -> None:
         self.store = store
         self.rules = list(rules)
         # An incident closes only after its rule has been quiet this long, so it doesn't flap.
         self.resolve_after_s = resolve_after_s
+        # (incident kind, now) -> likely causes, or None for kinds without attribution.
+        self.attribute = attribute
 
     def run_once(self, now: Optional[float] = None) -> List[Tuple[str, str]]:
         """Evaluate every rule. Returns what changed, e.g. [("opened", "cpu_overload")]."""
@@ -161,16 +167,33 @@ class IncidentEngine:
             if finding and current:
                 self.store.update_incident(
                     current["id"], finding.severity, finding.message, finding.eta_seconds, finding.value, now)
+                self._attach_causes(current["id"], rule.kind, now)
                 changes.append(("updated", rule.kind))
             elif finding:
-                self.store.create_incident(
+                incident_id = self.store.create_incident(
                     rule.kind, rule.source, finding.severity, rule.title, finding.message,
                     finding.eta_seconds, finding.value, now)
+                self._attach_causes(incident_id, rule.kind, now)
                 changes.append(("opened", rule.kind))
             elif current and now - current["updated_ts"] >= self.resolve_after_s:
                 self.store.resolve_incident(current["id"], now)
                 changes.append(("resolved", rule.kind))
         return changes
+
+    def _attach_causes(self, incident_id: int, kind: str, now: float) -> None:
+        if self.attribute is None:
+            return
+        try:
+            causes = self.attribute(kind, now)
+        except Exception:
+            log.exception("attribution for %s failed", kind)
+            return
+        if not causes:
+            return
+        # Once the culprit exits, a fresh look no longer sees it. Keep the clear answer we had.
+        if not is_clear(causes) and is_clear([Cause.from_row(r) for r in self.store.incident_causes(incident_id)]):
+            return
+        self.store.set_incident_causes(incident_id, [(c.app, c.metric, c.increase, c.share) for c in causes], now)
 
 
 async def predictor_loop(engine: IncidentEngine, interval: float) -> None:

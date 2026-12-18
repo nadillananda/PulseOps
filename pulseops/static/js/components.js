@@ -125,8 +125,10 @@ export function chartCard({ title, iconName, wide = false, ...chartOptions }) {
 
 /**
  * Sortable table. columns: [{ key, label, align, sortable, render(row) }]
+ * onSort(key, dir) hears header clicks; pinned rows stay at the bottom whatever the sort.
  */
-export function dataTable({ columns, rows = [], sortKey, sortDir = "desc", empty }) {
+export function dataTable({ columns, rows = [], sortKey, sortDir = "desc", empty, onSort }) {
+  let pinned = [];
   const tbody = h("tbody");
   const headers = columns.map((col) => {
     const th = h("th", { scope: "col", class: col.align === "right" ? "right" : "" });
@@ -143,22 +145,32 @@ export function dataTable({ columns, rows = [], sortKey, sortDir = "desc", empty
     sortDir = key === sortKey && sortDir === "desc" ? "asc" : "desc";
     sortKey = key;
     render();
+    onSort?.(sortKey, sortDir);
   }
+
+  const rowEl = (row, className) => h("tr", { class: className }, columns.map((col) =>
+    h("td", { class: col.align === "right" ? "right num" : "" }, col.render ? col.render(row) : row[col.key])));
 
   function render() {
     headers.forEach((th, i) => {
       if (columns[i].sortable) th.setAttribute("aria-sort", columns[i].key !== sortKey ? "none" : sortDir === "asc" ? "ascending" : "descending");
     });
     const sorted = sortKey ? [...rows].sort((a, b) => compare(a[sortKey], b[sortKey]) * (sortDir === "asc" ? 1 : -1)) : rows;
-    tbody.replaceChildren(...(sorted.length ? sorted.map((row) => h("tr", {}, columns.map((col) =>
-      h("td", { class: col.align === "right" ? "right num" : "" }, col.render ? col.render(row) : row[col.key])))) : [emptyRow()]));
+    tbody.replaceChildren(...(sorted.length ? sorted.map((row) => rowEl(row)) : [emptyRow()]),
+      ...pinned.map((row) => rowEl(row, "pinned")));
   }
 
   render();
   return {
     el: h("div", { class: "table-wrap" }, table),
-    setRows(next) {
+    setRows(next, nextPinned = []) {
       rows = next;
+      pinned = nextPinned;
+      render();
+    },
+    setSort(key, dir = "desc") {
+      sortKey = key;
+      sortDir = dir;
       render();
     },
   };

@@ -12,6 +12,7 @@ from pulseops.accounts import Session
 from pulseops.forecast import bucketize
 from pulseops.predictors import DEFAULT_RULES
 from pulseops.web.deps import current_session, require_user
+from pulseops.web.routes.apps import apps_top
 
 router = APIRouter(prefix="/api", tags=["metrics"])
 
@@ -63,8 +64,8 @@ def rules(_: Session = Depends(require_user)) -> list:
 
 @router.get("/stream")
 async def stream(request: Request, _: Session = Depends(require_user)) -> StreamingResponse:
-    """Server-sent events: latest metrics and open incidents every sample interval."""
-    store = request.app.state.store
+    """Server-sent events: latest metrics, open incidents and the top apps every sample interval."""
+    store, tracker = request.app.state.store, request.app.state.apps
     interval = request.app.state.settings.sample_interval
 
     async def events():
@@ -76,7 +77,8 @@ async def stream(request: Request, _: Session = Depends(require_user)) -> Stream
                     yield "event: signed-out\ndata: {}\n\n"
                     return
             open_incidents, _ = store.incidents(status="open", limit=100)
-            payload = {"now": time.time(), "metrics": store.latest(), "incidents": open_incidents}
+            payload = {"now": time.time(), "metrics": store.latest(), "incidents": open_incidents,
+                       "apps_top": apps_top(tracker)}
             yield f"data: {json.dumps(payload)}\n\n"
             await asyncio.sleep(interval)
 

@@ -13,16 +13,18 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from pulseops.accounts import AccountError, Accounts
+from pulseops.attribution import Attributor
 from pulseops.collectors import collector_loop
 from pulseops.collectors.access_log import LatencyAggregator, LogTailer, log_loop
 from pulseops.collectors.database import DatabaseSampler
-from pulseops.collectors.simulated import SimulatedSampler
+from pulseops.collectors.processes import AppTracker, ProcessSampler, process_loop
+from pulseops.collectors.simulated import SimulatedProcessSampler, SimulatedSampler
 from pulseops.collectors.system import SystemSampler
 from pulseops.config import Settings
 from pulseops.db import Database
 from pulseops.predictors import IncidentEngine, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import auth, incidents, metrics, pages, users
+from pulseops.web.routes import apps, auth, incidents, metrics, pages, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -30,6 +32,7 @@ log = logging.getLogger("pulseops.web")
 
 HOUSEKEEPING_EVERY_S = 600
 DEMO_HISTORY_S = 15 * 60
+APP_RETENTION_S = 24 * 3600
 
 
 def create_app(settings: Optional[Settings] = None, background: bool = True) -> FastAPI:
@@ -37,13 +40,14 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     settings.validate()
     db = Database(settings.data_file)
     store, accounts = Store(db), Accounts(db)
-    engine = IncidentEngine(store)
+    tracker = AppTracker()
+    engine = IncidentEngine(store, attribute=Attributor(store, tracker))
     # Created up front so a bad URL or missing driver stops start-up with a clear message.
     db_sampler = DatabaseSampler(settings.db_url) if settings.db_url and not settings.simulate else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jobs = _background_jobs(settings, store, accounts, engine, db_sampler) if background else []
+        jobs = _background_jobs(settings, store, accounts, engine, tracker, db_sampler) if background else []
         tasks = [asyncio.create_task(job) for job in jobs]
         if accounts.count_users() == 0:
             log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
@@ -65,27 +69,32 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.store = store
     app.state.accounts = accounts
     app.state.engine = engine
+    app.state.apps = tracker
     app.state.throttle = LoginThrottle()
 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, incidents, users):
+    for module in (pages, auth, metrics, incidents, apps, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
 
 
-def _background_jobs(settings, store, accounts, engine, db_sampler):
-    interval = settings.sample_interval
+def _background_jobs(settings, store, accounts, engine, tracker, db_sampler):
+    interval, process_interval = settings.sample_interval, settings.process_interval
     jobs = []
     if settings.simulate:
         sampler = SimulatedSampler(anchor=time.time() - DEMO_HISTORY_S)
         sampler.backfill(store, DEMO_HISTORY_S, interval)
+        processes = SimulatedProcessSampler(sampler)
+        processes.backfill(store, tracker, DEMO_HISTORY_S, process_interval)
         jobs.append(collector_loop(store, sampler, interval))
+        jobs.append(process_loop(store, processes, tracker, process_interval))
     else:
         if settings.collect:
             jobs.append(collector_loop(store, SystemSampler(), interval))
+            jobs.append(process_loop(store, ProcessSampler(), tracker, process_interval))
         if db_sampler:
             log.info("monitoring database %s", db_sampler.safe_url)
             jobs.append(collector_loop(store, db_sampler, interval))
@@ -102,6 +111,7 @@ async def _housekeeping(store: Store, accounts: Accounts, retention_s: float) ->
     while True:
         try:
             store.prune(time.time() - retention_s)
+            store.prune_app_samples(time.time() - min(retention_s, APP_RETENTION_S))
             accounts.purge_expired()
         except Exception:
             log.exception("housekeeping failed")

@@ -1,6 +1,6 @@
 import pytest
 
-from pulseops.collectors.database import DatabaseSampler, database_kind, redact_url
+from pulseops.collectors.database import DatabaseSampler, client_label, database_kind, redact_url
 
 
 class FakeCursor:
@@ -36,6 +36,8 @@ class FakeConnection:
 
 
 def postgres_answer(sql):
+    if "GROUP BY" in sql:
+        return [("checkout-api", "app", "10.0.0.5", 30), ("(no name)", "app", "local", 15)]
     if "pg_stat_activity" in sql:
         return [(45, 12, 3, 2)]
     return [(97,)]  # max_connections - reserved
@@ -44,6 +46,8 @@ def postgres_answer(sql):
 def mysql_answer(sql):
     if "SHOW GLOBAL STATUS" in sql:
         return [("Threads_connected", "41"), ("Threads_running", "6")]
+    if "PROCESSLIST" in sql:
+        return [("shop", "app", "10.0.0.5", 40)]
     return [(151,)]
 
 
@@ -65,6 +69,31 @@ def test_mysql_excludes_own_connection():
     assert values["db.connections"] == 40
     assert values["db.connections_active"] == 5
     assert values["db.max_connections"] == 151
+
+
+def test_connections_grouped_by_client():
+    conn = FakeConnection(postgres_answer)
+    values = DatabaseSampler("postgresql://mon:pw@db/app", connect=lambda: conn).sample()
+    assert values["db.clients:checkout-api - app@10.0.0.5"] == 30
+    assert values["db.clients:(no name) - app@local"] == 15
+    mysql = DatabaseSampler("mysql://mon:pw@db/app", connect=lambda: FakeConnection(mysql_answer)).sample()
+    assert mysql["db.clients:shop - app@10.0.0.5"] == 40
+
+
+def test_client_names_are_made_safe():
+    assert client_label("caf\u00e9\x00", "u", "h") == "caf?? - u@h"
+    assert len(client_label("x" * 500, "y" * 500, "z" * 500)) <= 200
+
+
+def test_client_listing_failure_keeps_the_rest():
+    def answer(sql):
+        if "GROUP BY" in sql:
+            raise PermissionError("permission denied for pg_stat_activity")
+        return postgres_answer(sql)
+
+    values = DatabaseSampler("postgresql://mon:pw@db/app", connect=lambda: FakeConnection(answer)).sample()
+    assert values["db.up"] == 1.0 and values["db.connections"] == 45
+    assert not any(k.startswith("db.clients:") for k in values)
 
 
 def test_queries_are_read_only():
