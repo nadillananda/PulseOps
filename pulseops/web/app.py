@@ -1,0 +1,130 @@
+"""Builds the FastAPI application and starts the background jobs."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from pulseops.accounts import AccountError, Accounts
+from pulseops.collectors import collector_loop
+from pulseops.collectors.access_log import LatencyAggregator, LogTailer, log_loop
+from pulseops.collectors.database import DatabaseSampler
+from pulseops.collectors.simulated import SimulatedSampler
+from pulseops.collectors.system import SystemSampler
+from pulseops.config import Settings
+from pulseops.db import Database
+from pulseops.predictors import IncidentEngine, predictor_loop
+from pulseops.store import Store
+from pulseops.web.routes import auth, incidents, metrics, pages, users
+from pulseops.web.routes.pages import STATIC
+from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
+
+log = logging.getLogger("pulseops.web")
+
+HOUSEKEEPING_EVERY_S = 600
+DEMO_HISTORY_S = 15 * 60
+
+
+def create_app(settings: Optional[Settings] = None, background: bool = True) -> FastAPI:
+    settings = settings or Settings.from_env()
+    settings.validate()
+    db = Database(settings.data_file)
+    store, accounts = Store(db), Accounts(db)
+    engine = IncidentEngine(store)
+    # Created up front so a bad URL or missing driver stops start-up with a clear message.
+    db_sampler = DatabaseSampler(settings.db_url) if settings.db_url and not settings.simulate else None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        jobs = _background_jobs(settings, store, accounts, engine, db_sampler) if background else []
+        tasks = [asyncio.create_task(job) for job in jobs]
+        if accounts.count_users() == 0:
+            log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
+        yield
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        db.close()
+
+    app = FastAPI(
+        title="PulseOps",
+        debug=False,
+        lifespan=lifespan,
+        docs_url="/docs" if settings.api_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.api_docs else None,
+    )
+    app.state.settings = settings
+    app.state.store = store
+    app.state.accounts = accounts
+    app.state.engine = engine
+    app.state.throttle = LoginThrottle()
+
+    app.add_middleware(BodyLimit, max_bytes=64 * 1024)
+    app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
+    _add_error_handlers(app)
+    for module in (pages, auth, metrics, incidents, users):
+        app.include_router(module.router)
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def _background_jobs(settings, store, accounts, engine, db_sampler):
+    interval = settings.sample_interval
+    jobs = []
+    if settings.simulate:
+        sampler = SimulatedSampler(anchor=time.time() - DEMO_HISTORY_S)
+        sampler.backfill(store, DEMO_HISTORY_S, interval)
+        jobs.append(collector_loop(store, sampler, interval))
+    else:
+        if settings.collect:
+            jobs.append(collector_loop(store, SystemSampler(), interval))
+        if db_sampler:
+            log.info("monitoring database %s", db_sampler.safe_url)
+            jobs.append(collector_loop(store, db_sampler, interval))
+        if settings.access_log:
+            jobs.append(log_loop(store, LogTailer(settings.access_log), LatencyAggregator(), interval,
+                                 settings.log_format, settings.latency_unit))
+    jobs.append(predictor_loop(engine, settings.predict_interval))
+    jobs.append(_housekeeping(store, accounts, settings.retention_hours * 3600))
+    return jobs
+
+
+async def _housekeeping(store: Store, accounts: Accounts, retention_s: float) -> None:
+    """Drop old samples and expired sessions/reset tokens."""
+    while True:
+        try:
+            store.prune(time.time() - retention_s)
+            accounts.purge_expired()
+        except Exception:
+            log.exception("housekeeping failed")
+        await asyncio.sleep(HOUSEKEEPING_EVERY_S)
+
+
+def _add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AccountError)
+    async def account_error(request: Request, exc: AccountError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default echoes the submitted values back, passwords included. Send field + reason only.
+        errors = [
+            {"field": ".".join(str(p) for p in e.get("loc", ())[1:]), "message": e.get("msg", "Invalid value")}
+            for e in exc.errors()
+        ]
+        return JSONResponse({"detail": "Invalid request.", "errors": errors}, status_code=422)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # Details go to the server log only; the client gets a generic message.
+        log.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse({"detail": "Something went wrong."}, status_code=500)
+
