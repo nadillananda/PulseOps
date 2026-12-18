@@ -41,7 +41,7 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     db = Database(settings.data_file)
     store, accounts = Store(db), Accounts(db)
     tracker = AppTracker()
-    engine = IncidentEngine(store, attribute=Attributor(store, tracker))
+    engine = IncidentEngine(store, attribute=Attributor(store, tracker), apps=lambda: tracker.latest)
     # Created up front so a bad URL or missing driver stops start-up with a clear message.
     db_sampler = DatabaseSampler(settings.db_url) if settings.db_url and not settings.simulate else None
 

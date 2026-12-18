@@ -136,7 +136,7 @@ Priority: **Must** for v0.3, **Should** if time allows, **Could** later.
 | A13 | Per-app history chart and the list of its processes (pid, name, memory) when a row is opened. | Should · Done |
 | A14 | Overview banner names the cause: *"Memory exhaustion in ~10 min — mostly node api-server"*. | Should · Done |
 | A15 | Apps are searchable in the ⌘K command palette. | Could · Done |
-| A16 | A separate *app leak* incident when one app grows fast even though total memory is still far from the limit. | Could · Not built |
+| A16 | A separate *app leak* incident when one app grows fast even though total memory is still far from the limit. | Could · Done |
 
 ### 5.4 Grouping processes into apps
 
@@ -173,6 +173,10 @@ its own name.
   explain under 50 % of the rise, the card says *"cause unclear: most of the rise is System & other"*
   rather than blaming the biggest app.
 - **CPU per app** = sum of its processes' CPU %, scaled to the whole machine (0–100 %).
+- **App leak incident** (A16): an app is Growing and adds at least 10 % of RAM per hour, while no
+  memory exhaustion incident is open (that one already names the app). One warning per app,
+  titled *"Memory leak in <app>"*, with the time until that app alone would take memory to 95 %.
+  It resolves when the app stops growing.
 
 ### 5.6 Apps page (design)
 
