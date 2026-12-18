@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.2 built · v0.3 planned: app attribution (section 5) |
+| Status | v0.3 built: app attribution (section 5) |
 | Last updated | 2026-12-18 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -121,22 +121,22 @@ Priority: **Must** for v0.3, **Should** if time allows, **Could** later.
 
 | ID | Requirement | Priority |
 |---|---|---|
-| A1 | Sample every running process every 15 s (`PULSEOPS_PROCESS_INTERVAL`): name, executable, resident memory (RSS), CPU %, process count, start time. | Must |
-| A2 | Group processes into **apps** (rules in 5.4), so "Google Chrome" is one row, not 40 helper processes. | Must |
-| A3 | For each app, compute memory (MB and % of RAM), CPU %, and **growth** (MB/min over the last 15 min). | Must |
-| A4 | Mark an app **Growing** when it keeps rising (rules in 5.5). This is the leak signal. | Must |
-| A5 | When a *memory exhaustion* incident opens or updates, attach its **likely causes**: the top 5 apps by share of the memory rise, saved with the incident. | Must |
-| A6 | New **Apps** page listing all apps (5.6), with search, sort and filter chips. | Must |
-| A7 | The incident card shows the top cause in one line; the expanded incident lists all 5 with their share. | Must |
-| A8 | Memory not explained by any visible app is shown as one **System & other** row, never hidden. | Must |
-| A9 | Works without root/admin rights. Processes that can't be read are counted and the page says so. | Must |
-| A10 | Simulate mode includes fake apps, one of them leaking, so the feature can be demoed and tested. | Must |
-| A11 | The same attribution for *CPU overload* (top apps by CPU over the last 5 min). | Should |
-| A12 | The same for *DB connection limit*: connections grouped by `application_name`, user and client host (PostgreSQL `pg_stat_activity`, MySQL `processlist`). | Should |
-| A13 | Per-app history chart and the list of its processes (pid, name, memory) when a row is opened. | Should |
-| A14 | Overview banner names the cause: *"Memory exhaustion in ~10 min — mostly node api-server"*. | Should |
-| A15 | Apps are searchable in the ⌘K command palette. | Could |
-| A16 | A separate *app leak* incident when one app grows fast even though total memory is still far from the limit. | Could |
+| A1 | Sample every running process every 15 s (`PULSEOPS_PROCESS_INTERVAL`): name, executable, resident memory (RSS), CPU %, process count, start time. | Must · Done |
+| A2 | Group processes into **apps** (rules in 5.4), so "Google Chrome" is one row, not 40 helper processes. | Must · Done |
+| A3 | For each app, compute memory (MB and % of RAM), CPU %, and **growth** (MB/min over the last 15 min). | Must · Done |
+| A4 | Mark an app **Growing** when it keeps rising (rules in 5.5). This is the leak signal. | Must · Done |
+| A5 | When a *memory exhaustion* incident opens or updates, attach its **likely causes**: the top 5 apps by share of the memory rise, saved with the incident. | Must · Done |
+| A6 | New **Apps** page listing all apps (5.6), with search, sort and filter chips. | Must · Done |
+| A7 | The incident card shows the top cause in one line; the expanded incident lists all 5 with their share. | Must · Done |
+| A8 | Memory not explained by any visible app is shown as one **System & other** row, never hidden. | Must · Done |
+| A9 | Works without root/admin rights. Processes that can't be read are counted and the page says so. | Must · Done |
+| A10 | Simulate mode includes fake apps, one of them leaking, so the feature can be demoed and tested. | Must · Done |
+| A11 | The same attribution for *CPU overload* (top apps by CPU over the last 5 min). | Should · Done |
+| A12 | The same for *DB connection limit*: connections grouped by `application_name`, user and client host (PostgreSQL `pg_stat_activity`, MySQL `processlist`). | Should · Done |
+| A13 | Per-app history chart and the list of its processes (pid, name, memory) when a row is opened. | Should · Done |
+| A14 | Overview banner names the cause: *"Memory exhaustion in ~10 min — mostly node api-server"*. | Should · Done |
+| A15 | Apps are searchable in the ⌘K command palette. | Could · Done |
+| A16 | A separate *app leak* incident when one app grows fast even though total memory is still far from the limit. | Could · Not built |
 
 ### 5.4 Grouping processes into apps
 
@@ -144,6 +144,8 @@ Applied in this order; the first rule that matches wins.
 
 1. **macOS app bundle**: if the executable path contains `/<Name>.app/`, the app is the *outermost*
    bundle name. `Google Chrome Helper (Renderer)` inside `Google Chrome.app` becomes **Google Chrome**.
+   Exception: when the executable is itself an interpreter, rule 3 applies instead. macOS ships Python
+   inside `Python.app` (and inside `Xcode.app`), so otherwise every Python script would be "Xcode".
 2. **Linux service**: if the process belongs to a systemd unit (`/proc/<pid>/cgroup`), use the unit,
    e.g. **nginx.service**.
 3. **Interpreters** (`python`, `node`, `java`, `ruby`, `php`, `dotnet`): name plus the script or
@@ -164,7 +166,8 @@ its own name.
   in MB/min.
 - **Growing** when all are true for 10 min or more: growth ≥ 5 MB/min, at least 70 % of
   intervals went up, and the app didn't restart (if its oldest process is newer than the window,
-  the trend starts again).
+  the trend starts again). A fast leak (≥ 50 MB/min) needs only 3 min, otherwise acceptance
+  criterion 2 (2 GB in 5 min) could never be met.
 - **Share of the rise** for an incident = the app's memory increase over the incident's window
   (30 min) ÷ the increase in total used memory. Apps that shrank count as 0. If the visible apps
   explain under 50 % of the rise, the card says *"cause unclear: most of the rise is System & other"*
@@ -285,8 +288,9 @@ admins.
                                Browser (vanilla JS, no build step)
 ```
 
-\* planned for v0.3 (section 5). It runs every 15 s and also writes per-app samples; the incident
-engine reads them to attach likely causes.
+\* added in v0.3 (section 5). It runs every 15 s, keeps 30 min of per-app history in memory
+(`AppTracker`) and writes the top apps to `app_samples`; the incident engine asks `attribution.py`
+for likely causes, which reads that history.
 
 Background tasks run in the same process: one collector loop per source, the predictor
 (every 15 s) and housekeeping (every 10 min: prune old metrics, purge expired sessions).
@@ -302,6 +306,7 @@ pulseops/
 ├── store.py            Metrics and incidents queries
 ├── accounts.py         Users, password hashing, sessions, reset tokens
 ├── forecast.py         Trend fitting and time-to-threshold
+├── attribution.py      Likely causes: each app's share of the rise (v0.3)
 ├── predictors.py       Alert rules and the incident engine
 ├── collectors/
 │   ├── system.py       psutil sampler

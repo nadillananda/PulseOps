@@ -1,6 +1,6 @@
 // Building blocks shared by several pages.
 import { badge, chartCard, statTile } from "../components.js";
-import { clockTime, duration, formatValue, h, timeAgo } from "../dom.js";
+import { clockTime, duration, formatMB, formatValue, h, timeAgo } from "../dom.js";
 import { live } from "../live.js";
 
 export const SOURCE_LABELS = { system: "System", api: "API", database: "Database" };
@@ -20,6 +20,7 @@ export function incidentItem(incident, { expandable = false } = {}) {
     h("div", { class: "title", text: incident.title }),
     h("div", { class: "when", text: when }),
     h("div", { class: "msg", text: withoutTitle(incident) }),
+    causeLine(incident),
     h("div", { class: "tags" },
       h("span", { class: "tag", text: SOURCE_LABELS[incident.source] || incident.source }),
       eta != null && h("span", { class: "tag eta", text: `Predicted in ~${duration(eta)}` }),
@@ -40,8 +41,11 @@ export function incidentItem(incident, { expandable = false } = {}) {
     }
     el.setAttribute("aria-expanded", String(Boolean(details)));
   };
-  el.addEventListener("click", toggle);
+  el.addEventListener("click", (e) => {
+    if (!e.target.closest("a")) toggle(); // links inside the details work as links
+  });
   el.addEventListener("keydown", (e) => {
+    if (e.target !== el) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       toggle();
@@ -65,7 +69,60 @@ function incidentDetails(incident) {
     ["Value", incident.value == null ? "–" : formatValue(incident.value)],
     ["Rule", incident.kind],
   ];
-  return h("dl", { class: "details" }, rows.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v }))));
+  return h("div", { class: "incident-more" },
+    h("dl", { class: "details" }, rows.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v })))),
+    causeList(incident));
+}
+
+// Likely causes (which app is behind it). A cause without an app is "System & other".
+
+const CAUSE_DETAIL = {
+  memory: (c) => `+${formatMB(c.increase)} in 30 min`,
+  cpu: (c) => `${formatValue(c.increase, "%", 1)}% CPU over 5 min`,
+  connections: (c) => `+${formatValue(c.increase, "", 0)} connections in 30 min`,
+};
+const SHARE_OF = { memory: "of the rise", cpu: "of CPU in use", connections: "of the rise" };
+const percent = (share) => `${Math.round(share * 100)}%`;
+
+/** The app to name, { unclear: true } when the visible apps explain under half, or null. */
+export function topCause(incident) {
+  const causes = incident.causes || [];
+  const other = causes.find((c) => c.app == null);
+  if (other && other.share > 0.5) return { unclear: true, metric: other.metric };
+  return causes.find((c) => c.app != null) || null;
+}
+
+function causeLine(incident) {
+  const top = topCause(incident);
+  if (!top) return null;
+  if (top.unclear) {
+    const what = top.metric === "cpu" ? "the load" : "the rise";
+    return h("div", { class: "cause" }, h("span", { class: "faint", text: "Likely cause unclear: " }),
+      `most of ${what} is System & other`);
+  }
+  return h("div", { class: "cause" }, h("span", { class: "faint", text: "Likely cause: " }), h("b", { text: top.app }),
+    ` ${CAUSE_DETAIL[top.metric]?.(top) ?? ""} · ${percent(top.share)} ${SHARE_OF[top.metric] ?? ""}`);
+}
+
+function causeList(incident) {
+  const causes = incident.causes || [];
+  if (!causes.length) return null;
+  const metric = causes[0].metric;
+  const [href, label] = metric === "connections" ? ["#/database", "View database"]
+    : [`#/apps?sort=${metric === "cpu" ? "cpu" : "growth"}`, "View all apps"];
+  return h("div", { class: "causes" },
+    h("div", { class: "causes-head" }, h("h3", { text: "Likely causes" }), h("a", { href, text: label })),
+    h("ul", {}, causes.map((c) => h("li", {},
+      h("span", { class: c.app == null ? "name faint" : "name", text: c.app ?? "System & other" }),
+      h("span", { class: "faint num", text: CAUSE_DETAIL[c.metric]?.(c) ?? "" }),
+      shareBar(c.share),
+      h("span", { class: "num share", text: percent(c.share) })))));
+}
+
+export function shareBar(fraction, level = "") {
+  const fill = h("i");
+  fill.style.width = `${Math.max(2, Math.min(1, fraction) * 100)}%`;
+  return h("div", { class: `bar ${level}`.trim(), "aria-hidden": "true" }, fill);
 }
 
 /**

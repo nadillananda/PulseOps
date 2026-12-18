@@ -7,6 +7,7 @@ Use a dedicated read-only account; see docs/SECURITY.md for the exact grants.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -27,8 +28,33 @@ WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
 # Reserved superuser slots can't be used by the application, so they don't count as capacity.
 _PG_LIMIT = "SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int"
 
+# Who holds the connections: grouped by application, user and client host (top 20 groups).
+_PG_CLIENTS = """
+SELECT coalesce(nullif(application_name, ''), '(no name)'), coalesce(usename, '?'),
+       coalesce(host(client_addr), 'local'), count(*)
+FROM pg_stat_activity
+WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
+GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 20
+"""
+
 _MYSQL_STATUS = "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected', 'Threads_running')"
 _MYSQL_LIMIT = "SELECT @@max_connections"
+# MySQL has no application name; the database the client uses stands in for it.
+_MYSQL_CLIENTS = """
+SELECT IFNULL(DB, '(no database)'), USER, SUBSTRING_INDEX(HOST, ':', 1), COUNT(*)
+FROM information_schema.PROCESSLIST
+WHERE ID <> CONNECTION_ID() AND COMMAND <> 'Daemon'
+GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 20
+"""
+
+CLIENTS_PREFIX = "db.clients:"
+_UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+
+
+def client_label(app: Any, user: Any, host: Any) -> str:
+    """e.g. "checkout-api - app@10.0.0.5". Printable ASCII only, so it is a valid metric name."""
+    clean = lambda v: _UNPRINTABLE.sub("?", str(v)).strip()[:60] or "?"  # noqa: E731
+    return f"{clean(app)} - {clean(user)}@{clean(host)}"
 
 
 def redact_url(url: str) -> str:
@@ -56,6 +82,7 @@ class DatabaseSampler:
         self._connect = connect or _driver(self.kind, url, timeout_s)
         self._conn: Any = None
         self._failing = False
+        self._clients_failing = False
 
     def sample(self, ts: Optional[float] = None) -> Dict[str, float]:
         try:
@@ -75,7 +102,23 @@ class DatabaseSampler:
         limit = values["db.max_connections"]
         values["db.connections_percent"] = 100.0 * values["db.connections"] / limit if limit > 0 else 0.0
         values.update({"db.up": 1.0, "db.unreachable": 0.0})
+        values.update(self._clients())
         return values
+
+    def _clients(self) -> Dict[str, float]:
+        """Connections per client group. Optional: without the rights for it, the rest still works."""
+        out: Dict[str, float] = {}
+        try:
+            for app, user, host, count in self._query(_PG_CLIENTS if self.kind == "postgres" else _MYSQL_CLIENTS):
+                name = CLIENTS_PREFIX + client_label(app, user, host)
+                out[name] = out.get(name, 0.0) + float(count)
+        except Exception as exc:
+            if not self._clients_failing:
+                log.warning("cannot list database clients: %s", type(exc).__name__)
+            self._clients_failing = True
+            return {}
+        self._clients_failing = False
+        return out
 
     def _query(self, sql: str) -> list:
         cur = self._conn.cursor()

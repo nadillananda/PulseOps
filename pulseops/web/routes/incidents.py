@@ -1,7 +1,7 @@
 """Incident history with filters and search."""
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 from pulseops.accounts import Session
 from pulseops.web.deps import require_user
@@ -22,3 +22,12 @@ def incidents(
 ) -> dict:
     items, total = request.app.state.store.incidents(status, severity, source, q, limit, offset)
     return {"items": items, "total": total}
+
+
+@router.get("/incidents/{incident_id}")
+def incident(request: Request, incident_id: int = Path(ge=1, le=2 ** 53), _: Session = Depends(require_user)) -> dict:
+    """One incident with its likely causes."""
+    row = request.app.state.store.incident(incident_id)
+    if row is None:
+        raise HTTPException(404, "No such incident.")
+    return row

@@ -8,6 +8,7 @@ class Live extends EventTarget {
     super();
     this.latest = {};
     this.incidents = [];
+    this.apps = null; // { ts, items }: biggest apps and any growing one
     this.lastUpdate = 0;
     this.paused = false;
     this.connected = false;
@@ -30,7 +31,7 @@ class Live extends EventTarget {
     setInterval(() => this.emit("status"), 5000);
   }
 
-  receive({ metrics, incidents }) {
+  receive({ metrics, incidents, apps_top: apps }) {
     this.incidents = incidents;
     this.lastUpdate = Date.now();
     if (this.paused) {
@@ -38,6 +39,7 @@ class Live extends EventTarget {
       return;
     }
     this.latest = metrics;
+    this.apps = apps || null;
     for (const [name, { ts, value }] of Object.entries(metrics)) {
       const points = this.history.get(name);
       if (points && (!points.length || ts > points[points.length - 1][0])) {

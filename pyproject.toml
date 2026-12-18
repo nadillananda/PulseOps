@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pulseops"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local monitoring platform that collects system, API and database metrics and predicts incidents."
 readme = "README.md"
 requires-python = ">=3.9"

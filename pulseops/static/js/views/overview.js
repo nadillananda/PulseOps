@@ -2,7 +2,7 @@ import { card } from "../components.js";
 import { duration, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { live } from "../live.js";
-import { incidentItem, metricBoard, remainingEta } from "./common.js";
+import { incidentItem, metricBoard, remainingEta, topCause } from "./common.js";
 
 export default {
   path: "/overview",
@@ -51,9 +51,11 @@ export default {
       let detail = `Watching ${Object.keys(live.latest).length} metrics. Predictions look ahead up to 24 hours.`;
       if (open.length) {
         headline = `${open.length} active incident${open.length > 1 ? "s" : ""}`;
-        detail = predicted.length
-          ? `Next predicted problem: ${predicted[0][0].title} in ~${duration(predicted[0][1])}.`
-          : (critical[0] || open[0]).message;
+        const [first, eta] = predicted[0] || [critical[0] || open[0], null];
+        const cause = topCause(first);
+        const mostly = cause && !cause.unclear ? ` — mostly ${cause.app}` : "";
+        detail = eta ? `Next predicted problem: ${first.title} in ~${duration(eta)}${mostly}.`
+          : `${first.message}${mostly ? ` Mostly ${cause.app}.` : ""}`;
       }
       hero.className = `card hero ${level}`;
       hero.replaceChildren(

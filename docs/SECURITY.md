@@ -56,6 +56,18 @@ fixed queries.
 | 19 | Limit file upload | PulseOps has **no file upload feature**. All request bodies are capped at 64 KB (413 beyond that), checked on `Content-Length` and while streaming. |
 | 20 | Scan uploaded files | Not applicable: no files are accepted. If uploads are added later, they must be size-limited, type-checked by content (not extension), stored outside `static/`, and scanned (e.g. ClamAV) before use. |
 
+## Process information (Apps page)
+
+PulseOps only observes processes: no kill, signal or priority change exists in the UI or the API
+(the `/api/apps*` routes are `GET` only). Per process it keeps the name, the executable's file
+name and numbers. Command lines are read only for interpreters, only the script's **file name** is
+kept, and options followed by inline code (`python -c`, `node -e`, `php -r`) are never taken as
+a name, so passwords or tokens on a command line are not stored or shown. Environment variables,
+open files and network connections are never read. Process names are cleaned (control characters
+removed, cut to 80 characters) and always shown with `textContent`. The owner (OS user) of a
+process is returned to admins only. With PostgreSQL or MySQL monitoring, the existing monitoring
+grants (`pg_monitor`, `PROCESS`) already allow listing connections by application, user and host.
+
 ## Reporting a problem
 
 Please open a private security advisory on the GitHub repository instead of a public issue.

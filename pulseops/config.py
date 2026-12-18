@@ -48,6 +48,7 @@ class Settings:
     port: int = 8000
     sample_interval: float = 5.0
     predict_interval: float = 15.0
+    process_interval: float = 15.0  # seconds between scans of every process
     retention_hours: float = 48.0
     collect: bool = True  # sample this machine
     simulate: bool = False  # demo data instead of real metrics
@@ -67,6 +68,7 @@ class Settings:
             port=int(_env("PORT", str(cls.port))),
             sample_interval=float(_env("SAMPLE_INTERVAL", str(cls.sample_interval))),
             predict_interval=float(_env("PREDICT_INTERVAL", str(cls.predict_interval))),
+            process_interval=float(_env("PROCESS_INTERVAL", str(cls.process_interval))),
             retention_hours=float(_env("RETENTION_HOURS", str(cls.retention_hours))),
             access_log=_env("ACCESS_LOG") or None,
             log_format=_env("LOG_FORMAT", cls.log_format),
@@ -82,6 +84,8 @@ class Settings:
             raise ValueError("port must be between 1 and 65535")
         if not 0.5 <= self.sample_interval <= 3600:
             raise ValueError("sample interval must be between 0.5 and 3600 seconds")
+        if not 1 <= self.process_interval <= 3600:
+            raise ValueError("process interval must be between 1 and 3600 seconds")
         if self.log_format not in LOG_FORMATS:
             raise ValueError(f"log format must be one of {', '.join(LOG_FORMATS)}")
         if self.latency_unit not in LATENCY_UNITS:

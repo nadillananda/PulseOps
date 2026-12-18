@@ -3,14 +3,17 @@
 The fake machine has three recurring problems so every rule gets exercised:
 a memory leak that climbs from 50% to 99% and restarts, a 90-second API slow-down
 every 10 minutes, and a database connection pool that fills up during the slow-down.
+The leak is "node api-server.js" and the connection surge is "checkout-api", so the
+likely-cause features have a culprit to find.
 """
 from __future__ import annotations
 
 import math
 import random
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
+from pulseops.collectors.processes import AppTracker, Proc, Scan, rows_to_store
 from pulseops.store import Store
 
 
@@ -34,12 +37,16 @@ class SimulatedSampler:
         self.anchor = anchor  # the moment the leak starts
         self._rng = random.Random(seed)
 
+    def leak_percent(self, t: float) -> float:
+        """How far the leak has pushed memory up, in percent of RAM, at time t."""
+        return self.LEAK_RATE * ((t - self.anchor) % self.LEAK_CYCLE_S)
+
     def sample(self, ts: Optional[float] = None) -> Dict[str, float]:
         t = time.time() if ts is None else ts
         noise = self._rng.gauss
         since = t - self.anchor
 
-        mem = self.LEAK_START + self.LEAK_RATE * (since % self.LEAK_CYCLE_S) + noise(0, 0.4)
+        mem = self.LEAK_START + self.leak_percent(t) + noise(0, 0.4)
 
         # 0 outside the slow-down, rising to 1 at its midpoint.
         phase = since % self.SPIKE_EVERY_S - self.SPIKE_START_S
@@ -74,6 +81,15 @@ class SimulatedSampler:
         # The checkout route is the one that slows down during a spike.
         for route, base, spike in self.ROUTES:
             metrics[f"api.route_p95_ms:{route}"] = max(1.0, base * (1 + spike * bump) + noise(0, base * 0.06))
+        # ...and the checkout service is the one that grabs extra connections.
+        clients = {
+            "checkout-api - app@10.0.0.12": 16 + 3 * math.sin(t / 70) + 46 * bump,
+            "order-worker - app@10.0.0.13": 12 + 3 * math.sin(t / 70) + 4 * bump,
+            "admin-panel - admin@10.0.0.20": 6.0,
+            "psql - dba@local": 2.0,
+        }
+        for label, count in clients.items():
+            metrics[f"db.clients:{label}"] = float(max(0, round(count + noise(0, 0.5))))
         return metrics
 
     def backfill(self, store: Store, seconds: float, interval: float, now: Optional[float] = None) -> None:
@@ -85,6 +101,64 @@ class SimulatedSampler:
             rows.extend((t, name, value) for name, value in self.sample(t).items())
             t += interval
         store.insert_many(rows)
+
+
+class SimulatedProcessSampler:
+    """Fake apps for the demo. "node api-server.js" causes 90 % of the system's memory leak and
+    restarts with it; the other apps hold steady."""
+
+    TOTAL_MB = 16384.0
+    LEAKER = "node api-server.js"
+    LEAK_SHARE = 0.9
+    UNREADABLE = 18  # pretend some processes belong to other users
+    # (app, process name, process count, MB, CPU %)
+    APPS = (
+        ("Google Chrome", "Google Chrome Helper", 41, 2300, 6.2),
+        ("Docker", "com.docker.backend", 6, 1900, 1.1),
+        ("Visual Studio Code", "Code Helper", 14, 1100, 2.4),
+        ("postgres", "postgres", 12, 800, 0.7),
+        ("Slack", "Slack Helper", 7, 520, 0.8),
+        ("python worker.py", "python3", 1, 210, 3.1),
+        ("nginx.service", "nginx", 5, 60, 0.3),
+        (LEAKER, "node", 1, 300, 4.0),
+    )
+
+    def __init__(self, system: SimulatedSampler, seed: int = 11) -> None:
+        self.system = system
+        self._rng = random.Random(seed)
+
+    def scan(self, ts: Optional[float] = None) -> Scan:
+        t = time.time() if ts is None else ts
+        noise = self._rng.gauss
+        leak_pct = self.system.leak_percent(t)
+        since = t - self.system.anchor
+        restarted = self.system.anchor + (since // self.system.LEAK_CYCLE_S) * self.system.LEAK_CYCLE_S
+        procs: List[Proc] = []
+        for index, (app, name, count, mb, cpu) in enumerate(self.APPS):
+            if app == self.LEAKER:
+                rss = mb + self.LEAK_SHARE * leak_pct / 100 * self.TOTAL_MB + noise(0, 3)
+                started = restarted
+            else:
+                rss = mb * (1 + noise(0, 0.003))
+                started = self.system.anchor - 3 * 86400 + index * 60
+            app_cpu = max(0.0, cpu + noise(0, cpu * 0.15))
+            for i in range(count):
+                part = 0.4 if count > 1 and i == 0 else (0.6 / (count - 1) if count > 1 else 1.0)
+                procs.append(Proc(pid=1000 + index * 100 + i, name=name if i == 0 or count == 1 else f"{name} {i}",
+                                  app=app, rss_mb=rss * part, cpu_percent=app_cpu * part, started_ts=started + i,
+                                  user="demo"))
+        used = (self.system.LEAK_START + leak_pct) / 100 * self.TOTAL_MB
+        machine_cpu = _clamp(28 + 10 * math.sin(t / 40) + noise(0, 2))
+        return Scan(t, self.TOTAL_MB, used, machine_cpu, procs, self.UNREADABLE)
+
+    def backfill(self, store: Store, tracker: AppTracker, seconds: float, interval: float,
+                 now: Optional[float] = None) -> None:
+        end = time.time() if now is None else now
+        t = end - seconds
+        while t < end:
+            snapshot = tracker.add(self.scan(t))
+            store.insert_app_samples(snapshot.ts, rows_to_store(snapshot))
+            t += interval
 
 
 def _clamp(value: float) -> float:

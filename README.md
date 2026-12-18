@@ -9,6 +9,8 @@ One Python process, one SQLite file, no external services.
 - **System**: CPU, memory, swap, disk, load and network via psutil.
 - **API**: latency percentiles, throughput, errors and slowest routes, read from your access log.
 - **Database**: PostgreSQL or MySQL connection usage, through a read-only monitoring user.
+- **Apps**: memory and CPU per app (Chrome's 40 helpers are one row), growth, and a *Growing* flag
+  for leaks. Memory, CPU and DB-connection incidents name the app most likely behind them.
 - **Predictions**: trend forecasting (time until a limit is hit) and spike detection.
 - **Dashboard**: live charts, incidents with search and filters, ⌘K command palette, light and
   dark themes, admin and viewer accounts.
@@ -74,6 +76,22 @@ cp .env.example .env && chmod 600 .env
 The URL is read from the environment or `.env` only, never from a command-line flag, so the
 password doesn't show up in `ps` or shell history.
 
+### Apps
+
+Every process is scanned every 15 s and grouped into apps: macOS app bundles, systemd services,
+interpreters by script (`node api-server.js`, `python worker.py`), otherwise the process name. The
+**Apps** page shows each app's memory, CPU and growth; an app that keeps rising is marked
+**Growing**. When a memory, CPU or database-connection incident opens, its likely causes are saved
+with it, so the answer is still there after the process has exited.
+
+PulseOps runs as a normal user. Processes it can't read (other users', root's) are counted and the
+page says how many. Only process names, the script's file name and numbers are kept: never full
+command lines or environment variables. To try it:
+
+```bash
+python scripts/leak.py          # allocates 2 GB over 5 minutes; shows up as "python leak.py"
+```
+
 ## Accounts
 
 | Command | |
@@ -96,6 +114,7 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_DATA_FILE` | `data/pulseops.db` | PulseOps' own SQLite file |
 | `PULSEOPS_SAMPLE_INTERVAL` | `5` | Seconds between samples |
 | `PULSEOPS_PREDICT_INTERVAL` | `15` | Seconds between prediction runs |
+| `PULSEOPS_PROCESS_INTERVAL` | `15` | Seconds between scans of every process (Apps page) |
 | `PULSEOPS_RETENTION_HOURS` | `48` | How long metrics are kept |
 | `PULSEOPS_ACCESS_LOG` | – | API access log to follow |
 | `PULSEOPS_LOG_FORMAT` | `auto` | `auto`, `json`, `logfmt`, `access` |
@@ -122,11 +141,12 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 
 ```
 pulseops/
-├── collectors/   system, access_log, database, simulated samplers
+├── collectors/   system, processes, access_log, database, simulated samplers
 ├── web/          FastAPI app, security middleware, routes
 ├── static/       dashboard (vanilla JS modules, one CSS file, no build step)
 ├── predictors.py alert rules and incident engine
 ├── forecast.py   trend fitting
+├── attribution.py which apps are behind an incident
 ├── accounts.py   users, sessions, password resets
 ├── store.py      metric and incident queries
 └── db.py         SQLite schema and connection

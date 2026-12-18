@@ -39,8 +39,40 @@ class Store:
         )
         return {r["name"]: {"ts": r["ts"], "value": r["value"]} for r in rows}
 
+    def series_by_prefix(self, prefix: str, since: float, until: float) -> Dict[str, List[Point]]:
+        """Every metric whose name starts with `prefix`, e.g. "db.clients:"."""
+        # A range on the name uses the (name, ts) index; the upper bound is the prefix with its last
+        # character bumped by one, so "db.clients:" covers names up to "db.clients;".
+        upper = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+        rows = self.db.all(
+            "SELECT name, ts, value FROM metrics WHERE name >= ? AND name < ? AND ts >= ? AND ts <= ? ORDER BY ts",
+            (prefix, upper, since, until),
+        )
+        out: Dict[str, List[Point]] = {}
+        for r in rows:
+            out.setdefault(r["name"], []).append((r["ts"], r["value"]))
+        return out
+
     def prune(self, older_than: float) -> int:
         return self.db.execute("DELETE FROM metrics WHERE ts < ?", (older_than,)).rowcount
+
+    # Apps
+
+    def insert_app_samples(self, ts: float, rows: Sequence[Tuple[str, int, float, float, Optional[float]]]) -> None:
+        """rows: (app, processes, rss_mb, cpu_percent, started_ts)"""
+        self.db.executemany(
+            "INSERT INTO app_samples (ts, app, processes, rss_mb, cpu_percent, started_ts) VALUES (?, ?, ?, ?, ?, ?)",
+            [(ts, *row) for row in rows],
+        )
+
+    def app_series(self, app: str, since: float, until: float) -> List[dict]:
+        return self.db.all(
+            "SELECT ts, rss_mb, cpu_percent FROM app_samples WHERE app = ? AND ts >= ? AND ts <= ? ORDER BY ts",
+            (app, since, until),
+        )
+
+    def prune_app_samples(self, older_than: float) -> int:
+        return self.db.execute("DELETE FROM app_samples WHERE ts < ?", (older_than,)).rowcount
 
     # Incidents
 
@@ -71,6 +103,41 @@ class Store:
 
     def resolve_incident(self, incident_id: int, now: float) -> None:
         self.db.execute("UPDATE incidents SET resolved_ts = ? WHERE id = ?", (now, incident_id))
+
+    def incident(self, incident_id: int) -> Optional[dict]:
+        row = self.db.one("SELECT * FROM incidents WHERE id = ?", (incident_id,))
+        if row:
+            row["causes"] = self.incident_causes(incident_id)
+        return row
+
+    def set_incident_causes(
+        self, incident_id: int, causes: Sequence[Tuple[Optional[str], str, float, float]], now: float,
+    ) -> None:
+        """Replace the saved causes. causes: (app or None for System & other, metric, increase, share)."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM incident_causes WHERE incident_id = ?", (incident_id,))
+            conn.executemany(
+                "INSERT INTO incident_causes (incident_id, rank, app, metric, increase, share, captured_ts)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(incident_id, rank, *cause, now) for rank, cause in enumerate(causes, 1)],
+            )
+
+    def incident_causes(self, incident_id: int) -> List[dict]:
+        return self._causes([incident_id]).get(incident_id, [])
+
+    def _causes(self, ids: Sequence[int]) -> Dict[int, List[dict]]:
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        rows = self.db.all(
+            f"SELECT incident_id, app, metric, increase, share FROM incident_causes"
+            f" WHERE incident_id IN ({marks}) ORDER BY incident_id, rank",
+            list(ids),
+        )
+        out: Dict[int, List[dict]] = {}
+        for r in rows:
+            out.setdefault(r.pop("incident_id"), []).append(r)
+        return out
 
     def incidents(
         self,
@@ -103,4 +170,7 @@ class Store:
         rows = self.db.all(
             "SELECT * FROM incidents" + clause + " ORDER BY id DESC LIMIT ? OFFSET ?", args + [limit, offset]
         )
+        causes = self._causes([r["id"] for r in rows])
+        for r in rows:
+            r["causes"] = causes.get(r["id"], [])
         return rows, int(total)
