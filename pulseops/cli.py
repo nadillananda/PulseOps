@@ -12,6 +12,7 @@ from typing import List, Optional
 from pulseops.config import LATENCY_UNITS, LOG_FORMATS, Settings, load_dotenv
 
 log = logging.getLogger("pulseops")
+SHUTDOWN_GRACE_S = 5  # seconds open connections get to finish when PulseOps is stopped
 
 
 def main(argv: Optional[List[str]] = None) -> None:
@@ -91,8 +92,9 @@ def _run(args: argparse.Namespace, defaults: Settings) -> None:
     if not _is_loopback(settings.host) and not settings.secure_cookies:
         log.warning("Listening on %s over plain HTTP. Put PulseOps behind HTTPS and set "
                     "PULSEOPS_SECURE_COOKIES=1 before exposing it to a network.", settings.host)
+    # Open dashboards keep a live stream open; without a limit, stopping waits for them forever.
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_level="info",
-                server_header=False)
+                server_header=False, timeout_graceful_shutdown=SHUTDOWN_GRACE_S)
 
 
 def _is_loopback(host: str) -> bool:
