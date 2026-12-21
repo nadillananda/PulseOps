@@ -11,6 +11,8 @@ One Python process, one SQLite file, no external services.
 - **Database**: PostgreSQL or MySQL connection usage, through a read-only monitoring user.
 - **Apps**: memory and CPU per app (Chrome's 40 helpers are one row), growth, and a *Growing* flag
   for leaks. Memory, CPU and DB-connection incidents name the app most likely behind them.
+- **Cleanup**: find caches, old logs, old downloads and screenshots, and move the ones you pick to
+  the Trash.
 - **Predictions**: trend forecasting (time until a limit is hit) and spike detection.
 - **Dashboard**: live charts, incidents with search and filters, ⌘K command palette, light and
   dark themes, admin and viewer accounts.
@@ -110,6 +112,15 @@ command lines or environment variables. To try it:
 python scripts/leak.py          # allocates 2 GB over 5 minutes; shows up as "python leak.py"
 ```
 
+### Cleanup
+
+Admins can free disk space from the **Cleanup** page: Scan finds app and browser caches, developer
+caches (Xcode, Homebrew, pip, npm…), logs unchanged for 30 days, downloads not opened for 90 days
+and screenshots (shown as a gallery). Tick what to remove and it is **moved to the Trash**, never
+deleted, so it can be put back until you empty the Trash. Each item is checked again just before it
+moves, and every move is logged. In `--simulate` mode it cleans a generated fake home folder.
+Set `PULSEOPS_CLEANUP=0` to turn it off.
+
 ## Accounts
 
 | Command | |
@@ -133,6 +144,7 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_SAMPLE_INTERVAL` | `5` | Seconds between samples |
 | `PULSEOPS_PREDICT_INTERVAL` | `15` | Seconds between prediction runs |
 | `PULSEOPS_PROCESS_INTERVAL` | `15` | Seconds between scans of every process (Apps page) |
+| `PULSEOPS_CLEANUP` | `1` | Set to `0` to turn off the Cleanup page |
 | `PULSEOPS_DISK_PATH` | main disk | Folder whose disk is watched. Defaults to `/`, or the data volume `/System/Volumes/Data` on macOS (`/` there is a small read-only system volume) |
 | `PULSEOPS_RETENTION_HOURS` | `48` | How long metrics are kept |
 | `PULSEOPS_ACCESS_LOG` | – | API access log to follow |

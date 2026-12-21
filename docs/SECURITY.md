@@ -69,6 +69,24 @@ removed, cut to 80 characters) and always shown with `textContent`. The owner (O
 process is returned to admins only. With PostgreSQL or MySQL monitoring, the existing monitoring
 grants (`pg_monitor`, `PROCESS`) already allow listing connections by application, user and host.
 
+## Cleanup (moving files to the Trash)
+
+This is the only feature that changes the machine, so it is narrow on purpose:
+
+- Admins only (`require_admin`, CSRF and origin checks like every change). Viewers see totals, never
+  paths or screenshots. `PULSEOPS_CLEANUP=0` turns it off completely.
+- It never deletes: items are renamed into the user's Trash on the same disk; a move to another disk
+  is refused rather than copied and deleted. The Trash can be restored from until it is emptied.
+- Scanning reads only a fixed list of folders in the home of the user PulseOps runs as; there is no
+  way to point it elsewhere from the browser.
+- The browser sends 16-character ids from the last scan, never paths (`TrashIn` rejects anything
+  else). Just before moving, the server re-checks each item: it must still exist, not be a symlink,
+  resolve to the same path (no symlinked folder on the way), lie inside the folder it was found in,
+  that folder must be one of the allowed ones under home, and a file must have the same size and
+  modification time as at scan time. Tests swap files for symlinks and folders for links to check this.
+- Screenshot thumbnails are served only for image items of the last scan, after the same checks.
+- Every move is written to the server log and to `cleanup_actions` in the private database.
+
 ## Reporting a problem
 
 Please open a private security advisory on the GitHub repository instead of a public issue.

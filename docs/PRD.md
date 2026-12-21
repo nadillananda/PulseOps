@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.3 built: app attribution (section 5) |
+| Status | v0.4 built: app attribution (section 5), cleanup (section 5b) |
 | Last updated | 2026-12-18 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -38,7 +38,9 @@ A self-contained monitoring app that runs on the machine it watches, installs wi
 - Long-term storage. History is kept for 48 h by default.
 - Sending alerts by email, Slack or pager. Incidents show in the dashboard only.
 - Log search. Access logs are read for latency and errors, not stored.
-- Acting on processes (kill, restart, limit). PulseOps only observes; it never changes the machine.
+- Acting on processes (kill, restart, limit). PulseOps never touches processes.
+- Deleting files. The one thing PulseOps changes is moving files an admin picks into the Trash
+  (section 5b); it never deletes anything itself.
 
 ## 3. Users
 
@@ -265,6 +267,26 @@ admins.
 7. The Apps page works at 375 px width, in light and dark themes, and with the keyboard only.
 8. Tests cover grouping rules, growth/Growing rules, share calculation, the "cause unclear" case and
    the API validation.
+
+## 5b. Feature: cleanup (v0.4)
+
+### Why
+
+The disk-full prediction says *when* the disk fills up, not *what* to remove. On the machine this
+was built on, the disk was 94 % full with ~34 GB of developer caches nobody needed.
+
+### Requirements
+
+| ID | Requirement | Status |
+|---|---|---|
+| K1 | An admin starts a **scan** from the Cleanup page. Scanning only reads, and only these folders of the home of the user PulseOps runs as: app & browser caches (`~/Library/Caches`, `~/.cache`; macOS's own `com.apple.*` caches are left alone), developer caches (Xcode DerivedData, Homebrew, pip, npm, Yarn, CocoaPods, Go, Gradle), logs unchanged for 30 days (`~/Library/Logs`, `~/.local/state`), Downloads entries not opened or changed for 90 days, and screenshots (macOS screenshot folder, `~/Pictures/Screenshots`). | Done |
+| K2 | Results per category with sizes; screenshots as a **gallery** of thumbnails. | Done |
+| K3 | The admin ticks items (select all per category, except old downloads: one by one) and confirms. Items are **moved to the Trash** (macOS `~/.Trash`; Linux freedesktop Trash with restore info), never deleted. | Done |
+| K4 | Before each move the server re-checks the item: still inside its folder, no symlink anywhere on the way, inside an allowed folder, and (for files) unchanged since the scan. The browser sends scan ids only, never paths. Moves across disks are refused (no copy-and-delete). | Done |
+| K5 | Viewers see totals per category only: no paths, no screenshots, no actions. | Done |
+| K6 | Every move is logged (who, what, size) and listed as "Recently moved to the Trash". | Done |
+| K7 | `--simulate` cleans a generated fake home folder (`demo-home/` next to the data file), never real files. | Done |
+| K8 | `PULSEOPS_CLEANUP=0` turns the feature off. | Done |
 
 ## 6. Success measures
 

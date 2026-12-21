@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS incident_causes (
     PRIMARY KEY (incident_id, rank)
 );
 
+-- What cleanup moved to the Trash, by whom. Kept in this private file only.
+CREATE TABLE IF NOT EXISTS cleanup_actions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         REAL NOT NULL,
+    username   TEXT NOT NULL,
+    category   TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    size       INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     username            TEXT NOT NULL UNIQUE COLLATE NOCASE,

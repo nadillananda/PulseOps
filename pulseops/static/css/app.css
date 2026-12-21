@@ -373,6 +373,31 @@ canvas.spark { width: 96px; height: 24px; display: block; }
 .app-details th, .app-details td { padding: 8px 10px; }
 .modal.wide:has(.app-details) { width: min(100%, 760px); }
 
+/* Cleanup */
+
+.card-intro { padding: 0 16px 10px; font-size: 13px; }
+.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-muted); }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+td.pick { width: 1%; padding-right: 0; }
+.file-name { font-weight: 550; overflow-wrap: anywhere; }
+.file-path { font: 11.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+.nowrap { white-space: nowrap; }
+.category-list { list-style: none; margin: 0; padding: 0; }
+.category-list li { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 16px; border-top: 1px solid var(--border); }
+.category-list li:first-child { border-top: 0; }
+.gallery { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); padding: 0 16px 16px; }
+.shot { display: grid; gap: 4px; cursor: pointer; min-width: 0; font-size: 12px; }
+.shot .thumb { position: relative; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); overflow: hidden;
+  background: var(--surface-2); border: 2px solid transparent; }
+.shot.picked .thumb { border-color: var(--accent); }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-icon { display: grid; place-items: center; height: 100%; color: var(--text-faint); }
+.shot-check { position: absolute; top: 6px; left: 6px; background: var(--surface); border-radius: 5px; padding: 3px; line-height: 0; box-shadow: var(--shadow); }
+.shot-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot:focus-within .thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.selection-bar { position: sticky; bottom: 12px; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 10px 30px rgb(0 0 0 / .25); }
+
 .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .switch .track { width: 36px; height: 20px; border-radius: 10px; background: var(--border-strong); position: relative; transition: background .15s; }

@@ -74,6 +74,19 @@ class Store:
     def prune_app_samples(self, older_than: float) -> int:
         return self.db.execute("DELETE FROM app_samples WHERE ts < ?", (older_than,)).rowcount
 
+    # Cleanup
+
+    def record_cleanup(self, ts: float, username: str, moved: Sequence[Tuple[str, str, int]]) -> None:
+        """moved: (category, path, size in bytes) of each item moved to the Trash."""
+        self.db.executemany(
+            "INSERT INTO cleanup_actions (ts, username, category, path, size) VALUES (?, ?, ?, ?, ?)",
+            [(ts, username, *m) for m in moved],
+        )
+
+    def cleanup_history(self, limit: int = 50) -> List[dict]:
+        return self.db.all(
+            "SELECT ts, username, category, path, size FROM cleanup_actions ORDER BY id DESC LIMIT ?", (limit,))
+
     # Incidents
 
     def open_incident(self, kind: str) -> Optional[dict]:

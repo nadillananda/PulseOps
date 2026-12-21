@@ -51,6 +51,7 @@ class Settings:
     process_interval: float = 15.0  # seconds between scans of every process
     retention_hours: float = 48.0
     collect: bool = True  # sample this machine
+    cleanup: bool = True  # admins can move caches, old logs and the like to the Trash
     disk_path: Optional[str] = None  # filesystem to watch; None = the main one (macOS: the data volume)
     simulate: bool = False  # demo data instead of real metrics
     access_log: Optional[str] = None
@@ -76,6 +77,7 @@ class Settings:
             latency_unit=_env("LATENCY_UNIT", cls.latency_unit),
             db_url=_env("DB_URL") or None,
             disk_path=_env("DISK_PATH") or None,
+            cleanup=_env("CLEANUP", "1").lower() not in ("0", "false", "no", "off"),
             secure_cookies=_flag("SECURE_COOKIES"),
             public_url=(_env("PUBLIC_URL") or "").rstrip("/") or None,
             api_docs=_flag("API_DOCS"),

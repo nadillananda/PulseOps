@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -14,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from pulseops.accounts import AccountError, Accounts
 from pulseops.attribution import Attributor
+from pulseops.cleanup import Cleanup, Trash, seed_demo_home
 from pulseops.collectors import collector_loop
 from pulseops.collectors.access_log import LatencyAggregator, LogTailer, log_loop
 from pulseops.collectors.database import DatabaseSampler
@@ -24,7 +27,7 @@ from pulseops.config import Settings
 from pulseops.db import Database
 from pulseops.predictors import IncidentEngine, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, incidents, metrics, pages, users
+from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, pages, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -70,15 +73,29 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.accounts = accounts
     app.state.engine = engine
     app.state.apps = tracker
+    app.state.cleanup = _cleanup(settings)
     app.state.throttle = LoginThrottle()
 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, incidents, apps, users):
+    for module in (pages, auth, metrics, incidents, apps, cleanup, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
+
+
+def _cleanup(settings: Settings) -> Optional[Cleanup]:
+    """Cleanup of this user's home folder. The demo cleans a generated fake home instead."""
+    if not settings.cleanup:
+        return None
+    if settings.simulate:
+        data_dir = (Path(tempfile.mkdtemp(prefix="pulseops-")) if settings.data_file == ":memory:"
+                    else Path(settings.data_file).expanduser().resolve().parent)
+        base = data_dir / "demo-home"
+        home = seed_demo_home(base)
+        return Cleanup(home, "darwin", Trash(home / ".Trash"))
+    return Cleanup(Path.home())
 
 
 def _background_jobs(settings, store, accounts, engine, tracker, db_sampler):

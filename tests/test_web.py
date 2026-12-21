@@ -51,7 +51,8 @@ def viewer(app):
 def test_data_requires_sign_in(anon):
     for path in ["/api/metrics/latest", "/api/metrics/series?name=cpu.percent", "/api/incidents",
                  "/api/rules", "/api/users", "/api/auth/me", "/api/stream", "/api/incidents/1",
-                 "/api/apps", "/api/apps/series?app=x", "/api/apps/processes?app=x"]:
+                 "/api/apps", "/api/apps/series?app=x", "/api/apps/processes?app=x",
+                 "/api/cleanup", "/api/cleanup/history", "/api/cleanup/image/0123456789abcdef"]:
         assert anon.get(path).status_code == 401, path
 
 
@@ -274,3 +275,73 @@ def test_incident_with_causes(app, viewer):
     assert viewer.get("/api/incidents/999").status_code == 404
     assert viewer.get("/api/incidents/0").status_code == 422
     assert viewer.get("/api/incidents/abc").status_code == 422
+
+
+# Cleanup
+
+@pytest.fixture
+def home(app, tmp_path):
+    from pulseops.cleanup import Cleanup, Trash
+
+    home = tmp_path / "home"
+    (home / "Library/Caches/com.google.Chrome").mkdir(parents=True)
+    (home / "Library/Caches/com.google.Chrome/data").write_bytes(b"x" * 5000)
+    (home / "Desktop").mkdir()
+    (home / "Desktop/Screenshot 2026-12-01 at 10.00.00.png").write_bytes(b"\x89PNG fake")
+    cleanup = Cleanup(home, "darwin", Trash(home / ".Trash"))
+    cleanup.state.items, _ = cleanup.scan()
+    cleanup.state.status = "done"
+    app.state.cleanup = cleanup
+    return home
+
+
+def item_ids(admin):
+    return {i["name"]: i["id"] for i in admin.get("/api/cleanup").json()["items"]}
+
+
+def test_viewers_see_totals_but_no_files(home, viewer):
+    data = viewer.get("/api/cleanup").json()
+    assert data["enabled"] and not data["can_clean"] and "items" not in data
+    assert data["total_size"] > 5000
+    assert viewer.post("/api/cleanup/scan").status_code == 403
+    assert viewer.post("/api/cleanup/trash", json={"ids": ["a" * 16]}).status_code == 403
+    assert viewer.get("/api/cleanup/history").status_code == 403
+
+
+def test_admin_moves_an_item_to_the_trash(home, admin):
+    chrome = item_ids(admin)["com.google.Chrome"]
+    r = admin.post("/api/cleanup/trash", json={"ids": [chrome]})
+    assert r.json() == {"moved": [chrome], "freed": 5000, "failed": []}
+    assert (home / ".Trash/com.google.Chrome/data").exists()
+    assert not (home / "Library/Caches/com.google.Chrome").exists()
+    history = admin.get("/api/cleanup/history").json()
+    assert history[0]["username"] == "root" and history[0]["category"] == "caches"
+    assert history[0]["path"] == "~/Library/Caches/com.google.Chrome"
+    assert admin.get("/api/cleanup").json()["items"][0]["where"].startswith("~/")
+
+
+def test_trash_takes_ids_not_paths(home, admin):
+    for body in ({"ids": ["/etc/passwd"]}, {"ids": ["../../" + "a" * 10]}, {"ids": []},
+                 {"ids": ["a" * 16] * 1001}, {"paths": ["/tmp/x"]}):
+        assert admin.post("/api/cleanup/trash", json=body).status_code == 422, body
+
+
+def test_trash_needs_csrf_token(home, admin):
+    del admin.headers["X-CSRF-Token"]
+    assert admin.post("/api/cleanup/trash", json={"ids": [item_ids(admin)["com.google.Chrome"]]}).status_code == 403
+    assert (home / "Library/Caches/com.google.Chrome").exists()
+
+
+def test_screenshot_gallery_is_admin_only_and_images_only(home, admin, viewer):
+    shot = item_ids(admin)["Screenshot 2026-12-01 at 10.00.00.png"]
+    r = admin.get(f"/api/cleanup/image/{shot}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
+    assert viewer.get(f"/api/cleanup/image/{shot}").status_code == 403
+    assert admin.get(f"/api/cleanup/image/{item_ids(admin)['com.google.Chrome']}").status_code == 404  # not an image
+    assert admin.get("/api/cleanup/image/..%2F..%2Fetc%2Fpasswd").status_code in (404, 422)
+
+
+def test_cleanup_can_be_turned_off(app, admin):
+    app.state.cleanup = None
+    assert admin.get("/api/cleanup").json() == {"enabled": False}
+    assert admin.post("/api/cleanup/scan").status_code == 404

@@ -32,3 +32,6 @@ data/
 
 # Local tool settings
 .claude/
+
+# Fake home folder created by --simulate for the Cleanup demo
+demo-home/

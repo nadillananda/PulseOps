@@ -85,7 +85,7 @@ def _run(args: argparse.Namespace, defaults: Settings) -> None:
         process_interval=defaults.process_interval,
         retention_hours=defaults.retention_hours, collect=not args.no_collect, simulate=args.simulate,
         access_log=args.access_log, log_format=args.log_format, latency_unit=args.latency_unit,
-        db_url=defaults.db_url, disk_path=defaults.disk_path, secure_cookies=defaults.secure_cookies, public_url=defaults.public_url,
+        db_url=defaults.db_url, disk_path=defaults.disk_path, cleanup=defaults.cleanup, secure_cookies=defaults.secure_cookies, public_url=defaults.public_url,
         api_docs=defaults.api_docs,
     )
     if not _is_loopback(settings.host) and not settings.secure_cookies:

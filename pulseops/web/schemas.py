@@ -1,5 +1,5 @@
 """Request bodies. Unknown fields are rejected so clients can't set things they shouldn't."""
-from typing import Annotated, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,3 +35,8 @@ class UserCreateIn(Strict):
 class UserUpdateIn(Strict):
     role: Optional[Role] = None
     is_active: Optional[bool] = None
+
+
+class TrashIn(Strict):
+    # Ids from the last scan, never paths: the server decides what each id points to.
+    ids: Annotated[List[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]], Field(min_length=1, max_length=1000)]

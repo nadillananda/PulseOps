@@ -7,6 +7,7 @@ import { live } from "./live.js";
 import account from "./views/account.js";
 import apiView from "./views/api-view.js";
 import apps from "./views/apps.js";
+import cleanup from "./views/cleanup.js";
 import database from "./views/database.js";
 import incidents from "./views/incidents.js";
 import overview from "./views/overview.js";
@@ -15,7 +16,7 @@ import users from "./views/users.js";
 
 const NAV = [
   { group: "Monitor", views: [overview, system, apps, apiView, database, incidents] },
-  { group: "Manage", views: [users, account] },
+  { group: "Manage", views: [cleanup, users, account] },
 ];
 const VIEWS = NAV.flatMap((g) => g.views);
 const RANGES = [
