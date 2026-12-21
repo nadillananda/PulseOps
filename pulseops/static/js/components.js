@@ -93,7 +93,7 @@ export function codeBlock(text) {
 
 /**
  * KPI tile with a sparkline. Turns amber/red as the value nears the alert threshold.
- * spec: { metric, label, iconName, unit, digits, threshold, note(latest) }
+ * spec: { metric, label, iconName, unit, digits, threshold, note(latest), level(value, latest) -> "", "warning", "critical" }
  */
 export function statTile(spec) {
   const value = h("div", { class: "value num" }, "–");
@@ -107,7 +107,8 @@ export function statTile(spec) {
     el.hidden = false;
     const display = spec.format ? spec.format(m.value, latest) : formatValue(m.value, spec.unit, spec.digits);
     value.replaceChildren(display, spec.unit ? h("small", { text: spec.unit }) : "");
-    const level = spec.threshold == null ? "" : m.value >= spec.threshold ? "critical" : m.value >= spec.threshold * 0.85 ? "warning" : "";
+    const level = spec.level ? spec.level(m.value, latest)
+      : spec.threshold == null ? "" : m.value >= spec.threshold ? "critical" : m.value >= spec.threshold * 0.85 ? "warning" : "";
     el.classList.toggle("warning", level === "warning");
     el.classList.toggle("critical", level === "critical");
     note.textContent = spec.note ? spec.note(m.value, latest) : level ? `Limit ${spec.threshold}${spec.unit || ""}` : "";

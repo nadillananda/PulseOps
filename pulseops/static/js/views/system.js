@@ -1,6 +1,6 @@
 import { emptyState } from "../components.js";
 import { formatValue } from "../dom.js";
-import { hasMetrics, metricBoard } from "./common.js";
+import { hasMetrics, metricBoard, pressureTile } from "./common.js";
 
 export default {
   path: "/system",
@@ -24,6 +24,7 @@ export default {
         { metric: "cpu.percent", label: "CPU", iconName: "cpu", unit: "%", threshold: t["cpu.percent"] },
         { metric: "mem.percent", label: "Memory", iconName: "memory", unit: "%", threshold: t["mem.percent"],
           note: (_, latest) => latest["mem.available_mb"] ? `${formatValue(latest["mem.available_mb"].value / 1024, "", 1)} GB free` : "" },
+        pressureTile(),
         { metric: "swap.percent", label: "Swap", iconName: "memory", unit: "%" },
         { metric: "disk.percent", label: "Disk", iconName: "disk", unit: "%", threshold: t["disk.percent"] },
         { metric: "load.1m", label: "Load (1 min)", iconName: "gauge" },
@@ -34,7 +35,8 @@ export default {
         { title: "CPU", iconName: "cpu", unit: "%", max: 100, threshold: t["cpu.percent"],
           series: [{ metric: "cpu.percent", label: "CPU" }] },
         { title: "Memory", iconName: "memory", unit: "%", max: 100, threshold: t["mem.percent"],
-          series: [{ metric: "mem.percent", label: "Memory" }, { metric: "swap.percent", label: "Swap" }] },
+          series: [{ metric: "mem.percent", label: "Memory" }, { metric: "swap.percent", label: "Swap" },
+            { metric: "mem.pressure", label: "Pressure" }] },
         { title: "Disk", iconName: "disk", unit: "%", max: 100, threshold: t["disk.percent"],
           series: [{ metric: "disk.percent", label: "Used" }] },
         { title: "Load average", iconName: "gauge", series: [{ metric: "load.1m", label: "1 min" }] },

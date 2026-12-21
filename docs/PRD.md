@@ -24,7 +24,7 @@ A self-contained monitoring app that runs on the machine it watches, installs wi
 | Incident | Signal | How it is predicted |
 |---|---|---|
 | CPU overload | `cpu.percent` | Sustained breach, or trend reaching 90 % |
-| Memory exhaustion | `mem.percent` | Trend reaching 95 % within 30 min |
+| Memory exhaustion | `mem.percent` (macOS: `mem.pressure`) | Trend reaching 95 % within 30 min. macOS keeps memory ~80 % used on purpose and compresses instead, so there it follows the kernel's memory pressure: critical level = incident; warning level with free memory trending to ~10 % within 30 min = prediction |
 | Disk full | `disk.percent` | Trend reaching 95 % within 24 h |
 | API latency spike | `api.latency_p95_ms` | p95 jumps far above its own recent normal (anomaly) |
 | API latency SLO | `api.latency_p95_ms` | p95 over 1 000 ms |

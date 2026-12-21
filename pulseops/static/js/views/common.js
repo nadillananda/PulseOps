@@ -5,6 +5,18 @@ import { live } from "../live.js";
 
 export const SOURCE_LABELS = { system: "System", api: "API", database: "Database" };
 
+/** macOS memory pressure tile: the kernel's level, as Activity Monitor shows it. Hidden elsewhere. */
+export function pressureTile() {
+  const LEVELS = { 1: "Normal", 2: "Warning", 4: "Critical" };
+  const COLOURS = { 2: "warning", 4: "critical" };
+  return {
+    metric: "mem.pressure", label: "Memory pressure", iconName: "gauge",
+    format: (_, latest) => LEVELS[latest["mem.pressure_level"]?.value] || "–",
+    level: (_, latest) => COLOURS[latest["mem.pressure_level"]?.value] || "",
+    note: (v) => `${Math.round(100 - v)}% free (macOS)`,
+  };
+}
+
 /** Seconds until a predicted incident hits its limit, counted from now. */
 export function remainingEta(incident) {
   if (incident.resolved_ts || !incident.eta_seconds) return null;

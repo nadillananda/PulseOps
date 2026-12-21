@@ -30,3 +30,18 @@ def test_disk_path_can_be_chosen(tmp_path):
     assert SystemSampler(str(tmp_path)).disk_path == str(tmp_path)
     with pytest.raises(ValueError):
         Settings(disk_path=str(tmp_path / "missing")).validate()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS only")
+def test_macos_reports_memory_pressure():
+    values = SystemSampler().sample()
+    assert 0 <= values["mem.pressure"] <= 100
+    assert values["mem.pressure_level"] in (1, 2, 4)
+
+
+def test_memory_pressure_from_kernel_values():
+    from pulseops.collectors.system import memory_pressure
+
+    kernel = {"kern.memorystatus_level": 38, "kern.memorystatus_vm_pressure_level": 2}
+    assert memory_pressure(kernel.get) == {"mem.pressure": 62.0, "mem.pressure_level": 2.0}
+    assert memory_pressure({}.get) == {}  # not macOS, or unreadable: nothing, not zeros

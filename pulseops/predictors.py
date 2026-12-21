@@ -74,8 +74,35 @@ class AppLeakRule:
     unit: str = " MB"
 
 
-AnyRule = Union[Rule, AnomalyRule, AppLeakRule]
+@dataclass(frozen=True)
+class PressureRule:
+    """Memory exhaustion on macOS, from the kernel's own memory pressure.
+
+    macOS keeps memory ~80 % "used" on purpose and compresses when it runs short, so used % says
+    little there. Critical when macOS itself reports critical pressure (red in Activity Monitor).
+    Predicted when macOS is already at warning (yellow) and free memory is trending down to
+    ~10 % within the horizon. Yellow on its own is normal compression, not an incident.
+    """
+
+    kind: str = "memory_exhaustion"
+    title: str = "Memory exhaustion"
+    metric: str = "mem.pressure"  # 100 - the kernel's free percentage
+    level_metric: str = "mem.pressure_level"  # 1 normal, 2 warning, 4 critical
+    threshold: float = 90.0  # free memory down to 10 %
+    window_s: float = 15 * 60
+    horizon_s: float = 30 * 60
+    bucket_s: float = 15
+    critical_s: float = 30
+    min_r2: float = 0.6
+    unit: str = "%"
+    source: str = "system"
+
+
+PRESSURE_WARNING, PRESSURE_CRITICAL = 2.0, 4.0
+
+AnyRule = Union[Rule, AnomalyRule, AppLeakRule, PressureRule]
 APP_LEAK = AppLeakRule()
+MEMORY_PRESSURE = PressureRule()
 
 DEFAULT_RULES: Tuple[AnyRule, ...] = (
     Rule("memory_exhaustion", "Memory exhaustion", "mem.percent", 95.0,
@@ -156,6 +183,29 @@ def evaluate_anomaly(rule: AnomalyRule, points: Sequence[Point], now: float) -> 
     return Finding(rule, severity, message, None, current)
 
 
+def evaluate_pressure(rule: PressureRule, pressure: Sequence[Point], levels: Sequence[Point],
+                      now: float) -> Optional[Finding]:
+    if not pressure or not levels or now - levels[-1][0] > STALE_AFTER_S:
+        return None
+    free = 100.0 - pressure[-1][1]
+    recent = [v for t, v in levels if t >= now - rule.critical_s]
+    if recent and min(recent) >= PRESSURE_CRITICAL:
+        message = (f"{rule.title}: macOS reports critical memory pressure; only {free:.0f}% of memory is "
+                   f"free and apps may be paused or asked to quit.")
+        return Finding(rule, "critical", message, 0.0, pressure[-1][1])
+    if levels[-1][1] < PRESSURE_WARNING:
+        return None
+    fc = forecast_threshold(bucketize(pressure, rule.bucket_s), rule.threshold, min_r2=rule.min_r2)
+    if fc is None or fc.eta_seconds > rule.horizon_s:
+        return None
+    severity = "critical" if fc.eta_seconds <= rule.horizon_s / 3 else "warning"
+    outlook = ("free memory is already down to about 10%" if fc.eta_seconds < 1
+               else f"projected to fall to about 10% free in ~{humanize_seconds(fc.eta_seconds)}")
+    message = (f"{rule.title}: macOS is under memory pressure and free memory is falling "
+               f"{fc.slope_per_min:.2f}%/min ({free:.0f}% free now); {outlook}.")
+    return Finding(rule, severity, message, fc.eta_seconds, fc.current)
+
+
 def evaluate_rule(rule: AnyRule, points: Sequence[Point], now: float) -> Optional[Finding]:
     if isinstance(rule, AnomalyRule):
         return evaluate_anomaly(rule, points, now)
@@ -205,12 +255,24 @@ class IncidentEngine:
         """Evaluate every rule. Returns what changed, e.g. [("opened", "cpu_overload")]."""
         now = time.time() if now is None else now
         changes: List[Tuple[str, str]] = []
-        for rule in self.rules:
-            finding = evaluate_rule(rule, self.store.series(rule.metric, now - rule.window_s, now), now)
+        for rule in self._effective_rules(now):
+            if isinstance(rule, PressureRule):
+                since = now - rule.window_s
+                finding = evaluate_pressure(rule, self.store.series(rule.metric, since, now),
+                                            self.store.series(rule.level_metric, since, now), now)
+            else:
+                finding = evaluate_rule(rule, self.store.series(rule.metric, now - rule.window_s, now), now)
             self._apply(rule.kind, rule.source, rule.title, finding, now, changes)
         if self.apps is not None:
             self._app_leaks(now, changes)
         return changes
+
+    def _effective_rules(self, now: float) -> List[AnyRule]:
+        """On macOS (memory pressure is being recorded) memory exhaustion follows the pressure."""
+        if not self.store.series(MEMORY_PRESSURE.level_metric, now - STALE_AFTER_S, now):
+            return self.rules
+        return [MEMORY_PRESSURE if isinstance(r, Rule) and r.kind == MEMORY_PRESSURE.kind else r
+                for r in self.rules]
 
     def _apply(self, kind: str, source: str, title: str, finding: Optional[Finding], now: float,
                changes: List[Tuple[str, str]]) -> None:

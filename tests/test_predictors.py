@@ -113,3 +113,59 @@ def test_spike_opens_then_resolves_incident(store):
     later = NOW + 300
     fill(store, "api.latency_p95_ms", lambda t: 140.0, seconds=300, now=later)
     assert engine.run_once(later) == [("resolved", "api_latency_spike")]
+
+
+# ------------------------------------------------------------------ macOS memory pressure
+from pulseops.predictors import MEMORY_PRESSURE, evaluate_pressure  # noqa: E402
+
+
+def pressure(store, fn, level, seconds=900, now=NOW):
+    fill(store, "mem.pressure", fn, seconds=seconds, now=now)
+    fill(store, "mem.pressure_level", level, seconds=seconds, now=now)
+
+
+def pressure_finding(store, now=NOW):
+    since = now - MEMORY_PRESSURE.window_s
+    return evaluate_pressure(MEMORY_PRESSURE, store.series("mem.pressure", since, now),
+                             store.series("mem.pressure_level", since, now), now)
+
+
+def test_critical_pressure_is_a_critical_incident(store):
+    pressure(store, lambda t: 88.0, lambda t: 4.0)
+    finding = pressure_finding(store)
+    assert finding.severity == "critical" and finding.eta_seconds == 0.0
+    assert "critical memory pressure" in finding.message and "12% of memory is free" in finding.message
+
+
+def test_falling_free_memory_under_warning_is_predicted(store):
+    # 58 % free -> 37 % free over 15 min while macOS says "warning": ~10 % free in ~19 min.
+    pressure(store, lambda t: 42 + 0.0233 * (t - (NOW - 900)), lambda t: 2.0)
+    finding = pressure_finding(store)
+    assert finding is not None and 15 * 60 < finding.eta_seconds < 25 * 60
+    assert "under memory pressure" in finding.message
+
+
+def test_yellow_pressure_alone_is_not_an_incident(store):
+    rng = random.Random(4)
+    pressure(store, lambda t: 62 + rng.gauss(0, 0.5), lambda t: 2.0)  # warning but steady
+    assert pressure_finding(store) is None
+
+
+def test_rising_pressure_while_normal_is_not_an_incident(store):
+    pressure(store, lambda t: 30 + 0.05 * (t - (NOW - 900)), lambda t: 1.0)
+    assert pressure_finding(store) is None
+
+
+def test_stale_pressure_is_ignored(store):
+    pressure(store, lambda t: 95.0, lambda t: 4.0, now=NOW - 3600)
+    assert pressure_finding(store) is None
+
+
+def test_engine_uses_pressure_on_macos_and_used_percent_elsewhere(store):
+    fill(store, "mem.percent", lambda t: 97.0)  # macOS always looks this full; not exhaustion there
+    pressure(store, lambda t: 55.0, lambda t: 1.0)
+    assert IncidentEngine(store).run_once(NOW) == []
+
+    other = Store(Database())
+    fill(other, "mem.percent", lambda t: 97.0)  # no pressure data (Linux, demo): used % decides
+    assert IncidentEngine(other).run_once(NOW) == [("opened", "memory_exhaustion")]

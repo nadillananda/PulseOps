@@ -148,7 +148,7 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | Rule | Fires when |
 |---|---|
 | CPU overload | CPU over 90 %, or trending there |
-| Memory exhaustion | Memory predicted to reach 95 % within 30 min |
+| Memory exhaustion | Memory predicted to reach 95 % within 30 min. On macOS: macOS reports critical memory pressure, or is under pressure with free memory heading to ~10 % within 30 min |
 | Memory leak in an app | One app keeps growing by 10 %+ of RAM per hour, before memory is near its limit |
 | Disk full | Disk predicted to reach 95 % within 24 h |
 | API latency spike | p95 latency jumps far above its recent normal |

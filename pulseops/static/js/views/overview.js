@@ -2,7 +2,7 @@ import { card } from "../components.js";
 import { duration, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { live } from "../live.js";
-import { incidentItem, metricBoard, remainingEta, topCause } from "./common.js";
+import { incidentItem, metricBoard, pressureTile, remainingEta, topCause } from "./common.js";
 
 export default {
   path: "/overview",
@@ -16,6 +16,7 @@ export default {
       tiles: [
         { metric: "cpu.percent", label: "CPU", iconName: "cpu", unit: "%", threshold: t["cpu.percent"] },
         { metric: "mem.percent", label: "Memory", iconName: "memory", unit: "%", threshold: t["mem.percent"] },
+        pressureTile(),
         { metric: "disk.percent", label: "Disk", iconName: "disk", unit: "%", threshold: t["disk.percent"] },
         { metric: "api.latency_p95_ms", label: "API p95", iconName: "zap", unit: "ms", threshold: t["api.latency_p95_ms"] },
         { metric: "api.requests_per_s", label: "Requests", iconName: "trend", unit: "/s" },
