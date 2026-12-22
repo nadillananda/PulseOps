@@ -92,8 +92,9 @@ const CAUSE_DETAIL = {
   memory: (c) => `+${formatMB(c.increase)} in 30 min`,
   cpu: (c) => `${formatValue(c.increase, "%", 1)}% CPU over 5 min`,
   connections: (c) => `+${formatValue(c.increase, "", 0)} connections in 30 min`,
+  disk: (c) => `+${formatMB(c.increase)} in 6 h`,
 };
-const SHARE_OF = { memory: "of the rise", cpu: "of CPU in use", connections: "of the rise" };
+const SHARE_OF = { memory: "of the rise", cpu: "of CPU in use", connections: "of the rise", disk: "of the rise" };
 const percent = (share) => `${Math.round(share * 100)}%`;
 
 /** The app to name, { unclear: true } when the visible apps explain under half, or null. */
@@ -121,6 +122,7 @@ function causeList(incident) {
   if (!causes.length) return null;
   const metric = causes[0].metric;
   const [href, label] = metric === "connections" ? ["#/database", "View database"]
+    : metric === "disk" ? ["#/system", "View folders"]
     : [`#/apps?sort=${metric === "cpu" ? "cpu" : "growth"}`, "View all apps"];
   return h("div", { class: "causes" },
     h("div", { class: "causes-head" }, h("h3", { text: "Likely causes" }), h("a", { href, text: label })),

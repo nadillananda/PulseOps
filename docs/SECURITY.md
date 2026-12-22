@@ -80,6 +80,18 @@ removed, cut to 80 characters) and always shown with `textContent`. The owner (O
 process is returned to admins only. With PostgreSQL or MySQL monitoring, the existing monitoring
 grants (`pg_monitor`, `PROCESS`) already allow listing connections by application, user and host.
 
+## Folder sizes (System page)
+
+- Read-only: the scan only lists folders and reads file sizes; it never opens a file.
+- Only folder names are stored and shown (`~/Library/Developer`), never file names. Signed-in users
+  see them, like the app names on the Apps page.
+- It never follows symbolic links and never crosses onto another disk or a network mount.
+- On macOS it doesn't touch folders behind privacy controls (Desktop, Documents, Downloads, Pictures,
+  Movies, Music, other apps' containers, iCloud, Mail, Messages, Safari and similar), so it never
+  makes macOS ask for permission or reads another app's private data. They can be added on purpose
+  with `PULSEOPS_DISK_FOLDERS`.
+- It runs in one-second slices with pauses, so it doesn't load the disk.
+
 ## Cleanup (moving files to the Trash)
 
 This is the only feature that changes the machine, so it is narrow on purpose:

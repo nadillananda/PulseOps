@@ -64,13 +64,16 @@ class SystemSampler:
         now = ts if ts is not None else time.time()
         vm = psutil.virtual_memory()
         net = psutil.net_io_counters()
+        disk = psutil.disk_usage(self.disk_path)
         elapsed = max(now - self._last_ts, 1e-6)
         values = {
             "cpu.percent": psutil.cpu_percent(None),
             "mem.percent": vm.percent,
             "mem.available_mb": vm.available / 1024 ** 2,
             "swap.percent": psutil.swap_memory().percent,
-            "disk.percent": psutil.disk_usage(self.disk_path).percent,
+            "disk.percent": disk.percent,
+            "disk.used_gb": disk.used / 1024 ** 3,
+            "disk.total_gb": disk.total / 1024 ** 3,
             "net.sent_kbps": max(net.bytes_sent - self._last_net.bytes_sent, 0) / 1024 / elapsed,
             "net.recv_kbps": max(net.bytes_recv - self._last_net.bytes_recv, 0) / 1024 / elapsed,
         }

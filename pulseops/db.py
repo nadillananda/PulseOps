@@ -76,6 +76,15 @@ CREATE TABLE IF NOT EXISTS notification_log (
     error       TEXT NOT NULL DEFAULT ''
 );
 
+-- Size of each measured folder, one row per folder per scan.
+CREATE TABLE IF NOT EXISTS folder_sizes (
+    ts     REAL NOT NULL,
+    folder TEXT NOT NULL,
+    bytes  REAL NOT NULL,
+    files  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_folder_sizes_folder_ts ON folder_sizes (folder, ts);
+
 -- Alert rules an admin changed from the dashboard. NULL means "keep the default".
 CREATE TABLE IF NOT EXISTS rule_settings (
     kind       TEXT PRIMARY KEY,

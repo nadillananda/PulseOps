@@ -141,6 +141,15 @@ command lines or environment variables. To try it:
 python scripts/leak.py          # allocates 2 GB over 5 minutes; shows up as "python leak.py"
 ```
 
+### Which folders fill the disk
+
+Every 30 minutes PulseOps measures the folders in your home folder (apps' folders in `~/Library`
+one by one) and shows them on the **System** page with how much each grew in the last 24 hours.
+When the disk is filling up, the incident names the folders behind it. The scan runs in short
+slices, never follows links and never leaves the disk. On macOS it skips folders that would make
+macOS ask for permission (Desktop, Documents, Downloads, other apps' data); add any of them with
+`PULSEOPS_DISK_FOLDERS=~/Downloads,~/Documents`.
+
 ### Cleanup
 
 Admins can free disk space from the **Cleanup** page: Scan finds app and browser caches, developer
@@ -174,6 +183,8 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_PREDICT_INTERVAL` | `15` | Seconds between prediction runs |
 | `PULSEOPS_PROCESS_INTERVAL` | `15` | Seconds between scans of every process (Apps page) |
 | `PULSEOPS_CLEANUP` | `1` | Set to `0` to turn off the Cleanup page |
+| `PULSEOPS_FOLDER_SCAN` / `_INTERVAL` | `1` / `1800` | Measure home folders (0 = off) / seconds between scans (300–86400) |
+| `PULSEOPS_DISK_FOLDERS` | – | Extra folders to measure, comma-separated, e.g. `~/Downloads` |
 | `PULSEOPS_DISK_PATH` | main disk | Folder whose disk is watched. Defaults to `/`, or the data volume `/System/Volumes/Data` on macOS (`/` there is a small read-only system volume) |
 | `PULSEOPS_RETENTION_HOURS` | `48` | How long metrics are kept |
 | `PULSEOPS_ACCESS_LOG` | – | API access log to follow |
@@ -204,7 +215,7 @@ Defaults below. Admins can change a rule's limit, how far ahead it warns, or swi
 | CPU overload | CPU over 90 %, or trending there |
 | Memory exhaustion | Memory predicted to reach 95 % within 30 min. On macOS: macOS reports critical memory pressure, or is under pressure with free memory heading to ~10 % within 30 min |
 | Memory leak in an app | One app keeps growing by 10 %+ of RAM per hour, before memory is near its limit |
-| Disk full | Disk predicted to reach 95 % within 24 h |
+| Disk full | Disk predicted to reach 95 % within 24 h (names the folders that grew) |
 | API latency spike | p95 latency jumps far above its recent normal |
 | API latency SLO | p95 latency over 1 000 ms |
 | API errors | More than 5 % of requests return 5xx |
@@ -218,7 +229,7 @@ Defaults below. Admins can change a rule's limit, how far ahead it warns, or swi
 
 ```
 pulseops/
-├── collectors/   system, processes, access_log, database, http_check, redis_server, simulated
+├── collectors/   system, processes, folders, access_log, database, http_check, redis_server, simulated
 ├── web/          FastAPI app, security middleware, routes
 ├── static/       dashboard (vanilla JS modules, one CSS file, no build step)
 ├── predictors.py alert rules and incident engine

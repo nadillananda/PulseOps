@@ -91,6 +91,28 @@ class Store:
         return self.db.all(
             "SELECT ts, username, category, path, size FROM cleanup_actions ORDER BY id DESC LIMIT ?", (limit,))
 
+    # Folder sizes
+
+    def insert_folder_sizes(self, ts: float, rows: Sequence[Tuple[str, int, int]]) -> None:
+        self.db.executemany("INSERT INTO folder_sizes (ts, folder, bytes, files) VALUES (?, ?, ?, ?)",
+                            [(ts, folder, size, files) for folder, size, files in rows])
+
+    def folder_history(self, since: float) -> Dict[str, List[Point]]:
+        """folder -> [(ts, bytes), ...] oldest first."""
+        out: Dict[str, List[Point]] = {}
+        for row in self.db.all("SELECT ts, folder, bytes FROM folder_sizes WHERE ts >= ? ORDER BY ts", (since,)):
+            out.setdefault(row["folder"], []).append((row["ts"], row["bytes"]))
+        return out
+
+    def latest_folder_sizes(self) -> List[dict]:
+        return self.db.all(
+            "SELECT f.folder, f.ts, f.bytes, f.files FROM folder_sizes f"
+            " JOIN (SELECT folder, max(ts) AS ts FROM folder_sizes GROUP BY folder) m ON m.folder = f.folder AND m.ts = f.ts"
+        )
+
+    def prune_folder_sizes(self, older_than: float) -> int:
+        return self.db.execute("DELETE FROM folder_sizes WHERE ts < ?", (older_than,)).rowcount
+
     # Alert rule settings
 
     def rule_settings(self) -> Dict[str, dict]:

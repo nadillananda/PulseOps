@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e), alert rules (5f) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e), alert rules (5f), disk folders (5g) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -371,6 +371,24 @@ Checked in headless Chrome with an Indonesian-locale browser: limits show as pla
 locale-formatted "1.000" would have been read as 1), saving and resetting work, and out-of-range
 values are refused with a message.
 
+## 5g. Feature: which folders fill the disk (v0.5)
+
+"Disk filling up" said when, Cleanup said what could go; neither said what was actually growing.
+
+| ID | Requirement | Status |
+|---|---|---|
+| F1 | Every 30 minutes (`PULSEOPS_FOLDER_SCAN_INTERVAL`) the folders in the home folder and the temp folder are measured. Subfolders of `~/Library`, `~/Library/Application Support`, `~/.cache` and `~/.local` are measured one by one, so the answer is "~/Library/Developer", not "~/Library". | Done |
+| F2 | The walk is safe and bounded: one-second slices with pauses, never follows links, never crosses onto another disk, counts hard-linked files once and the space a file really takes (sparse VM disks count what they use). | Done |
+| F3 | On macOS, folders behind privacy prompts (Desktop, Documents, Downloads, other apps' data, iCloud, Mail…) are skipped and listed, so nothing pops up on the screen; `PULSEOPS_DISK_FOLDERS` adds any of them on purpose. | Done |
+| F4 | System page card: folders by size with their change over 24 h, searchable, the 20 biggest first; how much of the used disk they explain; a link to Cleanup for admins. Folder names only, never file names. | Done |
+| F5 | "Disk filling up" incidents get likely causes: each folder's share of the disk's rise over the last 6 hours, compared over the same span the folder measurements cover. | Done |
+| F6 | The demo disk fills by ~4 GB an hour, mostly `~/Library/Developer`, so the incident and its cause show up. `PULSEOPS_FOLDER_SCAN=0` turns the scan off. | Done |
+
+Checked on this Mac: a full scan of the home folder (~91 GB, 770 000 files, 275 folders) takes about
+27 one-second slices and 14 s of CPU; folder sizes match `du` within 0.03 %. Only 2 entries could
+not be read, and no privacy prompt is triggered by the default list (protected folders are never
+opened).
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -435,6 +453,7 @@ pulseops/
 │   ├── access_log.py   Log tailer, parsers, latency aggregator
 │   ├── database.py     PostgreSQL / MySQL connection sampler
 │   ├── http_check.py   HTTP health checks (v0.5)
+│   ├── folders.py      Folder sizes, in small time slices (v0.5)
 │   ├── redis_server.py Redis memory and clients (v0.5)
 │   └── simulated.py    Demo data
 ├── web/
@@ -442,7 +461,7 @@ pulseops/
 │   ├── security.py     Security headers, body limit, origin check, login throttle
 │   ├── deps.py         Session and role dependencies
 │   ├── schemas.py      Request bodies (strict validation)
-│   └── routes/         auth, users, metrics, rules, incidents, apps, services, notifications, cleanup, pages
+│   └── routes/         auth, users, metrics, rules, incidents, apps, services, disk, notifications, cleanup, pages
 └── static/
     ├── index.html, login.html, reset.html
     ├── css/app.css     Design tokens (dark + light) and all components
@@ -476,9 +495,9 @@ pulseops/
 | `incident_causes` (v0.3) | Likely causes saved with each incident |
 | `cleanup_actions` (v0.4) | What was moved to the Trash, by whom, and its size |
 | `notification_log` (v0.5) | Each notification sent or failed: channel, event, incident, error type (last 500) |
+| `folder_sizes` (v0.5) | Size and file count of each measured folder per scan, kept 48 h |
 | `rule_settings` (v0.5) | Alert rules changed from the dashboard: limit, warn-ahead time, on/off, who and when |
 
 ## 8. Future work
 
 - Remote agents reporting to one server.
-- Disk full attribution: which folders grew (needs a safe, bounded directory scan).

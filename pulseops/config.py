@@ -6,7 +6,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 log = logging.getLogger("pulseops.config")
 
@@ -53,6 +53,9 @@ class Settings:
     collect: bool = True  # sample this machine
     cleanup: bool = True  # admins can move caches, old logs and the like to the Trash
     disk_path: Optional[str] = None  # filesystem to watch; None = the main one (macOS: the data volume)
+    folder_scan: bool = True  # measure the folders in the home folder, to see what fills the disk
+    folder_scan_interval: float = 1800.0
+    disk_folders: str = ""  # extra folders to measure, comma-separated (e.g. ~/Downloads on macOS)
     simulate: bool = False  # demo data instead of real metrics
     access_log: Optional[str] = None
     log_format: str = "auto"
@@ -82,6 +85,9 @@ class Settings:
             webhook_url=self.notify_webhook, webhook_secret=self.notify_webhook_secret, slack_url=self.notify_slack,
             smtp_url=self.smtp_url, email_from=self.notify_email_from, email_to=split(self.notify_email),
             min_severity=self.notify_severity, events=split(self.notify_on), dashboard_url=self.public_url)
+
+    def extra_folders(self) -> List[str]:
+        return [os.path.expanduser(p.strip()) for p in self.disk_folders.split(",") if p.strip()]
 
     def checks(self):
         from pulseops.collectors.http_check import parse_checks
@@ -114,6 +120,9 @@ class Settings:
             notify_severity=_env("NOTIFY_SEVERITY", cls.notify_severity),
             notify_on=_env("NOTIFY_ON", cls.notify_on),
             disk_path=_env("DISK_PATH") or None,
+            folder_scan=_env("FOLDER_SCAN", "1").lower() not in ("0", "false", "no", "off"),
+            folder_scan_interval=float(_env("FOLDER_SCAN_INTERVAL", str(cls.folder_scan_interval))),
+            disk_folders=_env("DISK_FOLDERS"),
             cleanup=_env("CLEANUP", "1").lower() not in ("0", "false", "no", "off"),
             secure_cookies=_flag("SECURE_COOKIES"),
             public_url=(_env("PUBLIC_URL") or "").rstrip("/") or None,
@@ -137,6 +146,11 @@ class Settings:
             raise ValueError("PULSEOPS_HTTP_SLOW_MS must be between 50 and 60000")
         self.checks()  # raises on a bad PULSEOPS_HTTP_CHECKS
         self.notify().validate()
+        if not 300 <= self.folder_scan_interval <= 86400:
+            raise ValueError("folder scan interval must be between 300 and 86400 seconds")
+        for folder in self.extra_folders():
+            if not os.path.isdir(folder):
+                raise ValueError(f"PULSEOPS_DISK_FOLDERS: {folder} is not a folder")
         if self.disk_path and not os.path.isdir(self.disk_path):
             raise ValueError(f"PULSEOPS_DISK_PATH {self.disk_path} is not a folder")
         if self.public_url and not self.public_url.startswith(("http://", "https://")):

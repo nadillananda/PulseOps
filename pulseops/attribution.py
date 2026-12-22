@@ -5,6 +5,7 @@ more than half, the answer is "cause unclear" rather than blaming the biggest ap
 """
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass
 from typing import List, Mapping, Optional, Sequence, Tuple
 
@@ -14,6 +15,9 @@ from pulseops.store import Store
 MEMORY_WINDOW_S = 30 * 60
 CPU_WINDOW_S = 5 * 60
 DB_WINDOW_S = 30 * 60
+DISK_WINDOW_S = 6 * 3600
+FOLDER_SCAN_SLACK_S = 2 * 3600  # folders are measured every 30 min; a size this close to the start will do
+MB = 1024 * 1024
 TOP = 5
 UNCLEAR_ABOVE = 0.5  # "System & other" share above this means the visible apps don't explain it
 LEAK_PREFIX = "app_leak:"
@@ -22,7 +26,7 @@ LEAK_PREFIX = "app_leak:"
 @dataclass(frozen=True)
 class Cause:
     app: Optional[str]  # None = System & other
-    metric: str  # "memory" (MB) | "cpu" (% of the machine) | "connections"
+    metric: str  # "memory" (MB) | "cpu" (% of the machine) | "connections" | "disk" (MB)
     increase: float
     share: float  # 0..1
 
@@ -106,6 +110,35 @@ def db_causes(series: Mapping[str, Sequence[Tuple[float, float]]],
     return share_of_rise(baseline, current, connections[-1][1] - low[1], "connections")
 
 
+def disk_causes(folders: Mapping[str, Sequence[Tuple[float, float]]],
+                used_gb: Sequence[Tuple[float, float]]) -> List[Cause]:
+    """Folders (bytes per scan) against the rise in disk space used (GB). Increases are in MB.
+
+    Folders are measured now and then, so the disk's rise is taken over the same span as the folder
+    measurements (from around the lowest point to the latest scan), not up to this second. Only folders
+    measured near the start can be compared; the rest of the rise is System & other (the system,
+    other users, skipped folders)."""
+    if len(used_gb) < 2:
+        return []
+    t0 = _trough(used_gb)[0]
+    baseline, current, starts, ends = {}, {}, [], []
+    for folder, points in folders.items():
+        before = min(points, key=lambda p: abs(p[0] - t0), default=None)
+        if before and abs(before[0] - t0) <= FOLDER_SCAN_SLACK_S and points[-1][0] > before[0]:
+            baseline[folder] = before[1] / MB
+            current[folder] = points[-1][1] / MB
+            starts.append(before[0])
+            ends.append(points[-1][0])
+    if not baseline:
+        return share_of_rise({}, {}, (used_gb[-1][1] - min(v for _, v in used_gb)) * 1024, "disk")
+    rise_gb = _nearest(used_gb, statistics.median(ends)) - _nearest(used_gb, statistics.median(starts))
+    return share_of_rise(baseline, current, rise_gb * 1024, "disk")
+
+
+def _nearest(points: Sequence[Tuple[float, float]], ts: float) -> float:
+    return min(points, key=lambda p: abs(p[0] - ts))[1]
+
+
 def _trough(points: Sequence[Tuple[float, float]]) -> Tuple[float, float]:
     """The lowest point before the latest one: the rise is measured from there, so a window that
     starts during an earlier surge (or before a restart) doesn't hide the current one."""
@@ -135,6 +168,10 @@ class Attributor:
             return sorted(memory_causes(*self.tracker.window(now - MEMORY_WINDOW_S)), key=lambda c: c.app != app)
         if kind == "cpu_overload" and self.tracker is not None:
             return cpu_causes(*self.tracker.window(now - CPU_WINDOW_S))
+        if kind == "disk_full":
+            since = now - DISK_WINDOW_S
+            return disk_causes(self.store.folder_history(since - FOLDER_SCAN_SLACK_S),
+                               self.store.series("disk.used_gb", since, now))
         if kind == "db_connections":
             since = now - DB_WINDOW_S
             series = self.store.series_by_prefix(CLIENTS_PREFIX, since, now)

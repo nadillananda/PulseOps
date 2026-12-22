@@ -20,17 +20,18 @@ from pulseops.cleanup import Cleanup, Trash, seed_demo_home
 from pulseops.collectors import collector_loop
 from pulseops.collectors.access_log import LatencyAggregator, LogTailer, log_loop
 from pulseops.collectors.database import DatabaseSampler
+from pulseops.collectors.folders import FolderScanner, folder_loop
 from pulseops.collectors.http_check import HttpCheckSampler
 from pulseops.collectors.processes import AppTracker, ProcessSampler, process_loop
 from pulseops.collectors.redis_server import RedisSampler
-from pulseops.collectors.simulated import DEMO_CHECKS, SimulatedProcessSampler, SimulatedSampler
+from pulseops.collectors.simulated import DEMO_CHECKS, SimulatedFolderScanner, SimulatedProcessSampler, SimulatedSampler
 from pulseops.collectors.system import SystemSampler
 from pulseops.config import Settings
 from pulseops.db import Database
 from pulseops.notify import Notifier
 from pulseops.predictors import DEFAULT_RULES, IncidentEngine, http_rules, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, notifications, pages, rules, services, users
+from pulseops.web.routes import apps, auth, cleanup, disk, incidents, metrics, notifications, pages, rules, services, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -39,6 +40,9 @@ log = logging.getLogger("pulseops.web")
 HOUSEKEEPING_EVERY_S = 600
 DEMO_HISTORY_S = 15 * 60
 APP_RETENTION_S = 24 * 3600
+FOLDER_RETENTION_S = 48 * 3600  # growth is shown over 24 hours, so keep at least two days
+DEMO_FOLDER_INTERVAL_S = 300
+DEMO_FOLDER_HISTORY_S = 2 * 3600
 
 
 def create_app(settings: Optional[Settings] = None, background: bool = True) -> FastAPI:
@@ -61,7 +65,7 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jobs = _background_jobs(settings, store, accounts, engine, tracker, samplers, notifier) if background else []
+        jobs = _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier) if background else []
         tasks = [asyncio.create_task(job) for job in jobs]
         if accounts.count_users() == 0:
             log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
@@ -86,13 +90,15 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.apps = tracker
     app.state.checks = checks
     app.state.notifier = notifier
+    app.state.folders = None  # set when the folder scan starts
+    app.state.folder_interval = DEMO_FOLDER_INTERVAL_S if settings.simulate else settings.folder_scan_interval
     app.state.cleanup = _cleanup(settings)
     app.state.throttle = LoginThrottle()
 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, rules, incidents, apps, services, notifications, cleanup, users):
+    for module in (pages, auth, metrics, rules, incidents, apps, services, disk, notifications, cleanup, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -111,7 +117,7 @@ def _cleanup(settings: Settings) -> Optional[Cleanup]:
     return Cleanup(Path.home())
 
 
-def _background_jobs(settings, store, accounts, engine, tracker, samplers, notifier):
+def _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier):
     interval, process_interval = settings.sample_interval, settings.process_interval
     jobs = []
     if settings.simulate:
@@ -121,12 +127,19 @@ def _background_jobs(settings, store, accounts, engine, tracker, samplers, notif
         processes.backfill(store, tracker, DEMO_HISTORY_S, process_interval)
         jobs.append(collector_loop(store, sampler, interval))
         jobs.append(process_loop(store, processes, tracker, process_interval))
+        if settings.folder_scan:
+            app.state.folders = SimulatedFolderScanner(sampler)
+            app.state.folders.backfill(store, DEMO_FOLDER_HISTORY_S, DEMO_FOLDER_INTERVAL_S)
+            jobs.append(folder_loop(store, app.state.folders, DEMO_FOLDER_INTERVAL_S, pause_s=0))
     else:
         if settings.collect:
             disk = SystemSampler(settings.disk_path)
             log.info("watching disk usage of %s", disk.disk_path)
             jobs.append(collector_loop(store, disk, interval))
             jobs.append(process_loop(store, ProcessSampler(), tracker, process_interval))
+            if settings.folder_scan:
+                app.state.folders = FolderScanner(extra=settings.extra_folders())
+                jobs.append(folder_loop(store, app.state.folders, settings.folder_scan_interval))
         if samplers["database"]:
             log.info("monitoring database %s", samplers["database"].safe_url)
             jobs.append(collector_loop(store, samplers["database"], interval))
@@ -153,6 +166,7 @@ async def _housekeeping(store: Store, accounts: Accounts, retention_s: float) ->
         try:
             store.prune(time.time() - retention_s)
             store.prune_app_samples(time.time() - min(retention_s, APP_RETENTION_S))
+            store.prune_folder_sizes(time.time() - max(retention_s, FOLDER_RETENTION_S))
             accounts.purge_expired()
         except Exception:
             log.exception("housekeeping failed")

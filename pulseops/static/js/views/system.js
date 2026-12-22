@@ -1,6 +1,7 @@
 import { emptyState } from "../components.js";
 import { formatValue } from "../dom.js";
 import { hasMetrics, metricBoard, pressureTile } from "./common.js";
+import { folderCard } from "./folders.js";
 
 export default {
   path: "/system",
@@ -9,7 +10,7 @@ export default {
   iconName: "server",
   usesRange: true,
 
-  mount(root, { thresholds: t }) {
+  mount(root, { thresholds: t, me }) {
     if (!hasMetrics("cpu.")) {
       root.append(emptyState({
         iconName: "server",
@@ -44,8 +45,9 @@ export default {
           series: [{ metric: "net.recv_kbps", label: "In" }, { metric: "net.sent_kbps", label: "Out" }] },
       ],
     });
-    root.append(board.tilesEl, board.chartsEl);
+    const folders = folderCard(me);
+    root.append(board.tilesEl, board.chartsEl, folders.el);
     board.update();
-    return { update: board.update, reload: board.load };
+    return { update: board.update, reload: board.load, destroy: folders.destroy };
   },
 };

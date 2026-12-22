@@ -6,7 +6,8 @@ The fake machine has recurring problems so the rules and their likely causes get
 - a 90-second API slow-down every 10 minutes, worst on POST /api/checkout;
 - a CPU burst every 20 minutes from a 4-minute "python report.py" job;
 - connections from "checkout-api" piling up to the database limit every 15 minutes;
-- the "payments" health check failing for 2 minutes every 30, and Redis memory creeping to its limit.
+- the "payments" health check failing for 2 minutes every 30, and Redis memory creeping to its limit;
+- the disk filling up by ~4 GB an hour, mostly Xcode's ~/Library/Developer.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import random
 import time
 from typing import Dict, List, Optional
 
+from pulseops.collectors.folders import FolderSize
 from pulseops.collectors.http_check import DOWN, LATENCY, STATUS, UP, Check
 from pulseops.collectors.processes import AppTracker, Proc, Scan, rows_to_store
 from pulseops.store import Store
@@ -32,6 +34,8 @@ class SimulatedSampler:
     PILEUP_EVERY_S, PILEUP_START_S, PILEUP_RAMP_S, PILEUP_HOLD_S = 900, 120, 240, 120
     BURST_CPU = 95.0
     OUTAGE_EVERY_S, OUTAGE_START_S, OUTAGE_LEN_S = 1800, 1320, 120
+    DISK_TOTAL_GB, DISK_START, DISK_RATE, DISK_CYCLE_S = 500.0, 82.0, 0.8, 12 * 3600  # % and %/hour
+    DISK_HEAD_START_S = 3 * 3600
     REDIS_CYCLE_S = 1800
     DB_MAX_CONNECTIONS = 100
 
@@ -71,6 +75,14 @@ class SimulatedSampler:
         b = self.burst(t)
         return self.cpu_base(t) * (1 - b) + self.BURST_CPU * b
 
+    def disk_hours(self, t: float) -> float:
+        """Hours since the demo disk last started filling (it is cleaned up every 12 hours). Filling began
+        3 hours before the demo did, so the backfilled history doesn't straddle a clean-up."""
+        return ((t - self.anchor + self.DISK_HEAD_START_S) % self.DISK_CYCLE_S) / 3600
+
+    def disk_percent(self, t: float) -> float:
+        return self.DISK_START + self.DISK_RATE * self.disk_hours(t)
+
     def pileup(self, t: float) -> float:
         """Connections held by checkout-api: ramps 0 -> 1, holds, then they are released."""
         phase = (t - self.anchor) % self.PILEUP_EVERY_S - self.PILEUP_START_S
@@ -99,7 +111,9 @@ class SimulatedSampler:
             "mem.percent": _clamp(mem),
             "mem.available_mb": max(0.0, (100 - mem) / 100 * 16384),
             "swap.percent": 4.0 + max(0.0, mem - 90) * 2,
-            "disk.percent": 61.0 + noise(0, 0.05),
+            "disk.percent": self.disk_percent(t) + noise(0, 0.02),
+            "disk.used_gb": self.disk_percent(t) / 100 * self.DISK_TOTAL_GB,
+            "disk.total_gb": self.DISK_TOTAL_GB,
             "load.1m": max(0.0, 1.4 + 0.6 * math.sin(t / 55) + noise(0, 0.15)),
             "net.sent_kbps": abs(noise(120, 40)),
             "net.recv_kbps": abs(noise(300, 90)),
@@ -227,3 +241,58 @@ class SimulatedProcessSampler:
 
 def _clamp(value: float) -> float:
     return max(0.0, min(100.0, value))
+
+
+class SimulatedFolderScanner:
+    """Folder sizes for the demo, matching the demo disk: ~/Library/Developer does most of the filling."""
+
+    GB = 1024 ** 3
+    # (folder, size in GB at the start, GB added per hour of filling)
+    FOLDERS = (
+        ("~/Library/Developer", 9.3, 3.2),
+        ("~/Library/Caches", 7.4, 0.4),
+        ("~/Library/Application Support/Google", 7.6, 0.0),
+        ("~/go", 3.5, 0.0),
+        ("~/.docker", 2.1, 0.0),
+        ("~/Developer", 1.6, 0.0),
+        ("Temporary files", 0.6, 0.0),
+    )
+    skipped = ["Desktop", "Documents", "Downloads", "Library/Containers"]
+
+    def __init__(self, system: SimulatedSampler) -> None:
+        self.system = system
+        self.unreadable = 0
+        self.cycle_started: Optional[float] = None
+        self.cycle_finished: Optional[float] = None
+        self._pending = False
+
+    @property
+    def running(self) -> bool:
+        return self._pending
+
+    def remaining(self) -> int:
+        return len(self.FOLDERS) if self._pending else 0
+
+    def targets(self) -> List[FolderSize]:
+        return [FolderSize(name, 0, 0) for name, _, _ in self.FOLDERS]
+
+    def start_cycle(self) -> None:
+        self.cycle_started = time.time()
+        self._pending = True
+
+    def sizes(self, t: float) -> List[FolderSize]:
+        hours = self.system.disk_hours(t)
+        return [FolderSize(name, int((start + rate * hours) * self.GB), int(start * 9000))
+                for name, start, rate in self.FOLDERS]
+
+    def step(self, budget_s: float) -> List[FolderSize]:
+        self._pending = False
+        self.cycle_finished = time.time()
+        return self.sizes(self.cycle_finished)
+
+    def backfill(self, store: Store, seconds: float, interval: float, now: Optional[float] = None) -> None:
+        end = time.time() if now is None else now
+        t = end - seconds
+        while t < end:
+            store.insert_folder_sizes(t, [(f.label, f.bytes, f.files) for f in self.sizes(t)])
+            t += interval
