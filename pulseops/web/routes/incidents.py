@@ -14,7 +14,7 @@ def incidents(
     request: Request,
     status: Literal["open", "resolved", "all"] = "all",
     severity: Optional[Literal["warning", "critical"]] = None,
-    source: Optional[Literal["system", "api", "database"]] = None,
+    source: Optional[Literal["system", "api", "database", "services"]] = None,
     q: Optional[str] = Query(None, max_length=100),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=1_000_000),

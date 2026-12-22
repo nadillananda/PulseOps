@@ -5,6 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pulseops.config import Settings
+from pulseops.db import Database
+from pulseops.store import Store
 from pulseops.web import create_app
 
 ADMIN_PW = "admin password 123"
@@ -44,3 +46,8 @@ def admin(app):
 @pytest.fixture
 def viewer(app):
     return sign_in(app, "viewer", VIEWER_PW)
+
+
+@pytest.fixture
+def store():
+    return Store(Database(":memory:"))

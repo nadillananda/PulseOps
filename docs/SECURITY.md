@@ -31,11 +31,22 @@ PulseOps also opens every session read-only (`default_transaction_read_only` on 
 `SET SESSION TRANSACTION READ ONLY` on MySQL) with a 3 s statement timeout, and only ever runs
 fixed queries.
 
+### Read-only Redis user
+
+Redis 6+ ACLs can limit PulseOps to the two commands it sends:
+
+```
+ACL SETUSER pulseops on ><strong-password> -@all +info +ping
+```
+
+Then `PULSEOPS_REDIS_URL=redis://pulseops:<password>@localhost:6379/0` (use `rediss://` for TLS).
+Health-check URLs are shown in the dashboard, so they can't contain a user name or password.
+
 ## Checklist
 
 | # | Item | How it is handled |
 |---|---|---|
-| 1 | Safe API key | PulseOps uses no third-party API keys. The only secret it reads is `PULSEOPS_DB_URL`, from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print it with the password replaced by `***` (`redact_url`). |
+| 1 | Safe API key | PulseOps uses no third-party API keys. The only secrets it reads are `PULSEOPS_DB_URL` and `PULSEOPS_REDIS_URL`, from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print them with the password replaced by `***` (`redact_url`). |
 | 2 | Don't publish `.env` | `.gitignore` excludes `.env` and `.env.*`; only `.env.example` with placeholders is committed. PulseOps warns at start-up if `.env` is readable by other users. |
 | 3 | No hard-coded secrets | No passwords, tokens or keys in the code. Session, CSRF and reset tokens come from `secrets.token_urlsafe`. Demo and test accounts are created at run time with random passwords. |
 | 4 | Check git for secrets | The repository was scanned before each push (patterns for keys, tokens, private keys, passwords, connection strings with credentials, `.env`/`.db` files). Run it again before you push, e.g. `gitleaks detect` or `git grep -nIE "(password|secret|token|api[_-]?key)\s*[:=]"`. |

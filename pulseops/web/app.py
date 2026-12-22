@@ -20,14 +20,16 @@ from pulseops.cleanup import Cleanup, Trash, seed_demo_home
 from pulseops.collectors import collector_loop
 from pulseops.collectors.access_log import LatencyAggregator, LogTailer, log_loop
 from pulseops.collectors.database import DatabaseSampler
+from pulseops.collectors.http_check import HttpCheckSampler
 from pulseops.collectors.processes import AppTracker, ProcessSampler, process_loop
-from pulseops.collectors.simulated import SimulatedProcessSampler, SimulatedSampler
+from pulseops.collectors.redis_server import RedisSampler
+from pulseops.collectors.simulated import DEMO_CHECKS, SimulatedProcessSampler, SimulatedSampler
 from pulseops.collectors.system import SystemSampler
 from pulseops.config import Settings
 from pulseops.db import Database
-from pulseops.predictors import IncidentEngine, predictor_loop
+from pulseops.predictors import DEFAULT_RULES, IncidentEngine, http_rules, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, pages, users
+from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, pages, services, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -44,13 +46,20 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     db = Database(settings.data_file)
     store, accounts = Store(db), Accounts(db)
     tracker = AppTracker()
-    engine = IncidentEngine(store, attribute=Attributor(store, tracker), apps=lambda: tracker.latest)
+    checks = DEMO_CHECKS if settings.simulate else settings.checks()
+    engine = IncidentEngine(store, rules=(*DEFAULT_RULES, *http_rules(checks, settings.http_slow_ms)),
+                            attribute=Attributor(store, tracker), apps=lambda: tracker.latest)
     # Created up front so a bad URL or missing driver stops start-up with a clear message.
-    db_sampler = DatabaseSampler(settings.db_url) if settings.db_url and not settings.simulate else None
+    real = not settings.simulate
+    samplers = {
+        "database": DatabaseSampler(settings.db_url) if settings.db_url and real else None,
+        "redis": RedisSampler(settings.redis_url) if settings.redis_url and real else None,
+        "http": HttpCheckSampler(checks) if checks and real else None,
+    }
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jobs = _background_jobs(settings, store, accounts, engine, tracker, db_sampler) if background else []
+        jobs = _background_jobs(settings, store, accounts, engine, tracker, samplers) if background else []
         tasks = [asyncio.create_task(job) for job in jobs]
         if accounts.count_users() == 0:
             log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
@@ -73,13 +82,14 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.accounts = accounts
     app.state.engine = engine
     app.state.apps = tracker
+    app.state.checks = checks
     app.state.cleanup = _cleanup(settings)
     app.state.throttle = LoginThrottle()
 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, incidents, apps, cleanup, users):
+    for module in (pages, auth, metrics, incidents, apps, services, cleanup, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -98,7 +108,7 @@ def _cleanup(settings: Settings) -> Optional[Cleanup]:
     return Cleanup(Path.home())
 
 
-def _background_jobs(settings, store, accounts, engine, tracker, db_sampler):
+def _background_jobs(settings, store, accounts, engine, tracker, samplers):
     interval, process_interval = settings.sample_interval, settings.process_interval
     jobs = []
     if settings.simulate:
@@ -114,9 +124,15 @@ def _background_jobs(settings, store, accounts, engine, tracker, db_sampler):
             log.info("watching disk usage of %s", disk.disk_path)
             jobs.append(collector_loop(store, disk, interval))
             jobs.append(process_loop(store, ProcessSampler(), tracker, process_interval))
-        if db_sampler:
-            log.info("monitoring database %s", db_sampler.safe_url)
-            jobs.append(collector_loop(store, db_sampler, interval))
+        if samplers["database"]:
+            log.info("monitoring database %s", samplers["database"].safe_url)
+            jobs.append(collector_loop(store, samplers["database"], interval))
+        if samplers["redis"]:
+            log.info("monitoring Redis %s", samplers["redis"].safe_url)
+            jobs.append(collector_loop(store, samplers["redis"], interval))
+        if samplers["http"]:
+            log.info("health checks: %s", ", ".join(c.name for c in samplers["http"].checks))
+            jobs.append(collector_loop(store, samplers["http"], settings.http_check_interval))
         if settings.access_log:
             jobs.append(log_loop(store, LogTailer(settings.access_log), LatencyAggregator(), interval,
                                  settings.log_format, settings.latency_unit))

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -318,6 +318,24 @@ Charts and the Apps list are often wanted in a spreadsheet or a ticket.
 | E3 | Cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, tab or CR) get a leading `'`, because app and route names come from other programs. | Done |
 | E4 | Same sign-in and validation as the rest of the API (at most 24 series, 48 h). | Done |
 
+## 5d. Feature: HTTP health checks and Redis (v0.5)
+
+Most outages users notice first are a site that stopped answering or a cache that ran out of room.
+
+| ID | Requirement | Status |
+|---|---|---|
+| H1 | `PULSEOPS_HTTP_CHECKS` lists URLs (`name=url,...`, up to 20). Each is fetched every 30 s (5–60 s) in parallel, 5 s timeout, TLS verified: up/down, response time, HTTP status. | Done |
+| H2 | "<name> is down" (critical) after **two failed checks in a row** (no answer or a 4xx/5xx), so one blip is not an outage. "<name> is slow" when the response time averages over `PULSEOPS_HTTP_SLOW_MS` (2 000 ms) for 2 minutes. | Done |
+| H3 | Check URLs can't contain a user name or password (they are shown in the dashboard). | Done |
+| R1 | `PULSEOPS_REDIS_URL` (secret, environment only, optional extra `pulseops[redis]`): memory against `maxmemory`, clients against `maxclients`, commands/s and evicted keys/s, from `INFO` only. | Done |
+| R2 | Incidents: Redis memory near `maxmemory` and clients near `maxclients` (90 %, predicted 30 min ahead), Redis unreachable for 30 s. Outages are logged once, with the password masked. | Done |
+| S1 | New **Services** page: one row per check (status, response time, HTTP status, uptime over the selected range, response-time trend), Redis tiles and charts, setup help when nothing is configured. New incident source "Services" with its own filter chip. | Done |
+| S2 | The demo has two checks (one fails for 2 minutes every 30) and a Redis whose memory creeps to its limit. | Done |
+
+Checked: tests probe a real local HTTP server (up, 503, no answer, slow, parallel); the Redis client
+was run against a closed port (unreachable reported, logged once, password masked). Not checked
+against a real Redis server: none is installed here.
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -374,18 +392,21 @@ pulseops/
 ├── forecast.py         Trend fitting and time-to-threshold
 ├── attribution.py      Likely causes: each app's share of the rise (v0.3)
 ├── predictors.py       Alert rules and the incident engine
+├── cleanup.py          Cleanup scan and moves to the Trash (v0.4)
 ├── collectors/
 │   ├── system.py       psutil sampler
 │   ├── processes.py    per-app memory/CPU, grouping, growth (v0.3)
 │   ├── access_log.py   Log tailer, parsers, latency aggregator
 │   ├── database.py     PostgreSQL / MySQL connection sampler
+│   ├── http_check.py   HTTP health checks (v0.5)
+│   ├── redis_server.py Redis memory and clients (v0.5)
 │   └── simulated.py    Demo data
 ├── web/
 │   ├── app.py          App factory, background jobs, error handlers
 │   ├── security.py     Security headers, body limit, origin check, login throttle
 │   ├── deps.py         Session and role dependencies
 │   ├── schemas.py      Request bodies (strict validation)
-│   └── routes/         auth, users, metrics, incidents, apps (v0.3), pages
+│   └── routes/         auth, users, metrics, incidents, apps, services, cleanup, pages
 └── static/
     ├── index.html, login.html, reset.html
     ├── css/app.css     Design tokens (dark + light) and all components
@@ -423,5 +444,4 @@ pulseops/
 - Notifications (webhook, email, Slack) when an incident opens, including the likely cause.
 - Rule thresholds editable from the dashboard.
 - Remote agents reporting to one server.
-- Redis and HTTP health-check samplers.
 - Disk full attribution: which folders grew (needs a safe, bounded directory scan).

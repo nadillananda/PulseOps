@@ -34,7 +34,8 @@ export default {
         { value: "warning", label: "Warning", swatch: "--warn" }] }),
       chipGroup({ label: "Source", value: filters.source, onChange: (source) => apply({ source }), options: [
         { value: "", label: "All sources" }, { value: "system", label: "System" },
-        { value: "api", label: "API" }, { value: "database", label: "Database" }] }));
+        { value: "api", label: "API" }, { value: "database", label: "Database" },
+        { value: "services", label: "Services" }] }));
 
     const count = h("span", { class: "num" });
     const list = h("div", { class: "incident-list", "aria-live": "polite" });

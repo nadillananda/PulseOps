@@ -33,6 +33,8 @@ class Rule:
     forecast: bool = True
     unit: str = "%"
     source: str = "system"
+    latest_only: bool = False  # judge the newest sample alone (e.g. a count of failed checks in a row)
+    note: str = ""  # replaces the "metric is X (limit Y)" part of the message; {value} is the value
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,26 @@ DEFAULT_RULES: Tuple[AnyRule, ...] = (
          window_s=15 * 60, horizon_s=30 * 60, bucket_s=15, source="database"),
     Rule("db_unreachable", "Database unreachable", "db.unreachable", 1.0,
          window_s=5 * 60, horizon_s=0, bucket_s=0, breach_s=30, forecast=False, unit="", source="database"),
+    Rule("redis_memory", "Redis memory near maxmemory", "redis.memory_percent", 90.0,
+         window_s=15 * 60, horizon_s=30 * 60, bucket_s=15, source="services"),
+    Rule("redis_clients", "Redis clients near maxclients", "redis.clients_percent", 90.0,
+         window_s=15 * 60, horizon_s=30 * 60, bucket_s=15, source="services"),
+    Rule("redis_unreachable", "Redis unreachable", "redis.unreachable", 1.0,
+         window_s=5 * 60, horizon_s=0, bucket_s=0, breach_s=30, forecast=False, unit="", source="services"),
 )
+
+
+def http_rules(checks: Sequence, slow_ms: float = 2000.0) -> Tuple[Rule, ...]:
+    """Per health check: down after two failed checks in a row, or slow on average for two minutes."""
+    out: List[Rule] = []
+    for c in checks:
+        out.append(Rule(f"http_down:{c.name}", f"{c.name} is down", f"http.down:{c.name}", 2.0, window_s=10 * 60,
+                        horizon_s=0, bucket_s=0, forecast=False, unit="", source="services", latest_only=True,
+                        note="{value:.0f} checks in a row got no answer or an error status"))
+        out.append(Rule(f"http_slow:{c.name}", f"{c.name} is slow", f"http.latency_ms:{c.name}", slow_ms,
+                        window_s=10 * 60, horizon_s=0, bucket_s=0, breach_s=120, forecast=False, unit="ms",
+                        source="services"))
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -140,11 +161,14 @@ def evaluate(rule: Rule, points: Sequence[Point], now: float) -> Optional[Findin
     if not points or now - points[-1][0] > STALE_AFTER_S:
         return None
 
-    recent = [v for t, v in points if t >= now - rule.breach_s]
+    recent = [points[-1][1]] if rule.latest_only else [v for t, v in points if t >= now - rule.breach_s]
     if recent and sum(recent) / len(recent) >= rule.threshold:
         value = sum(recent) / len(recent)
-        detail = "" if not rule.unit else f": {rule.metric} is {_fmt(value, rule.unit)} " \
-                                          f"(limit {_fmt(rule.threshold, rule.unit)})"
+        if rule.note:
+            detail = ": " + rule.note.format(value=value)
+        else:
+            detail = "" if not rule.unit else f": {rule.metric} is {_fmt(value, rule.unit)} " \
+                                              f"(limit {_fmt(rule.threshold, rule.unit)})"
         return Finding(rule, "critical", f"{rule.title}{detail}.", 0.0, value)
 
     if not rule.forecast:

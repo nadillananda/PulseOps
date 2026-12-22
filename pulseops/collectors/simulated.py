@@ -5,7 +5,8 @@ The fake machine has recurring problems so the rules and their likely causes get
 - a memory leak in "node api-server.js" that climbs from 50% to 99% and restarts (~27 min);
 - a 90-second API slow-down every 10 minutes, worst on POST /api/checkout;
 - a CPU burst every 20 minutes from a 4-minute "python report.py" job;
-- connections from "checkout-api" piling up to the database limit every 15 minutes.
+- connections from "checkout-api" piling up to the database limit every 15 minutes;
+- the "payments" health check failing for 2 minutes every 30, and Redis memory creeping to its limit.
 """
 from __future__ import annotations
 
@@ -14,8 +15,12 @@ import random
 import time
 from typing import Dict, List, Optional
 
+from pulseops.collectors.http_check import DOWN, LATENCY, STATUS, UP, Check
 from pulseops.collectors.processes import AppTracker, Proc, Scan, rows_to_store
 from pulseops.store import Store
+
+
+DEMO_CHECKS = (Check("shop", "https://shop.example.com/health"), Check("payments", "https://payments.example.com/health"))
 
 
 class SimulatedSampler:
@@ -26,6 +31,8 @@ class SimulatedSampler:
     BURST_EVERY_S, BURST_START_S, BURST_LEN_S, BURST_RAMP_S = 1200, 600, 270, 30
     PILEUP_EVERY_S, PILEUP_START_S, PILEUP_RAMP_S, PILEUP_HOLD_S = 900, 120, 240, 120
     BURST_CPU = 95.0
+    OUTAGE_EVERY_S, OUTAGE_START_S, OUTAGE_LEN_S = 1800, 1320, 120
+    REDIS_CYCLE_S = 1800
     DB_MAX_CONNECTIONS = 100
 
     # (route, normal p95 in ms, how much it grows during a spike)
@@ -122,7 +129,27 @@ class SimulatedSampler:
         }
         for label, count in clients.items():
             metrics[f"db.clients:{label}"] = float(max(0, round(count + noise(0, 0.5))))
+        metrics.update(self._services(t, bump))
         return metrics
+
+    def _services(self, t: float, bump: float) -> Dict[str, float]:
+        noise = self._rng.gauss
+        out: Dict[str, float] = {}
+        down = 0 <= (t - self.anchor) % self.OUTAGE_EVERY_S - self.OUTAGE_START_S < self.OUTAGE_LEN_S
+        for check, base, up in (("shop", 120.0, True), ("payments", 80.0, not down)):
+            out[UP + check], out[DOWN + check] = (1.0, 0.0) if up else (0.0, 2.0)
+            out[STATUS + check] = 200.0 if up else 503.0
+            out[LATENCY + check] = max(5.0, base * (1 + 4 * bump) + noise(0, base * 0.08))
+        memory = 55 + 40 * ((t - self.anchor) % self.REDIS_CYCLE_S) / self.REDIS_CYCLE_S
+        out.update({
+            "redis.up": 1.0, "redis.unreachable": 0.0,
+            "redis.used_memory_mb": memory / 100 * 1024, "redis.maxmemory_mb": 1024.0, "redis.memory_percent": memory,
+            "redis.connected_clients": float(round(40 + 8 * math.sin(t / 90))), "redis.maxclients": 10000.0,
+            "redis.clients_percent": (40 + 8 * math.sin(t / 90)) / 100, "redis.blocked_clients": 0.0,
+            "redis.ops_per_sec": max(0.0, 1500 + 300 * math.sin(t / 60) + noise(0, 60)),
+            "redis.evicted_per_s": max(0.0, (memory - 90) * 2),
+        })
+        return out
 
     def backfill(self, store: Store, seconds: float, interval: float, now: Optional[float] = None) -> None:
         """Write history ending at `now` so charts and forecasts have data straight away."""

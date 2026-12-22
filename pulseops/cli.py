@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import getpass
 import ipaddress
 import logging
@@ -80,14 +81,12 @@ def _run(args: argparse.Namespace, defaults: Settings) -> None:
 
     from pulseops.web import create_app
 
-    settings = Settings(
-        data_file=args.data_file, host=args.host, port=args.port, sample_interval=args.interval,
+    # Everything else (database, Redis, health checks, notifications...) comes from the environment.
+    settings = dataclasses.replace(
+        defaults, data_file=args.data_file, host=args.host, port=args.port, sample_interval=args.interval,
         predict_interval=min(defaults.predict_interval, max(args.interval * 3, 1.0)),
-        process_interval=defaults.process_interval,
-        retention_hours=defaults.retention_hours, collect=not args.no_collect, simulate=args.simulate,
+        collect=not args.no_collect, simulate=args.simulate,
         access_log=args.access_log, log_format=args.log_format, latency_unit=args.latency_unit,
-        db_url=defaults.db_url, disk_path=defaults.disk_path, cleanup=defaults.cleanup, secure_cookies=defaults.secure_cookies, public_url=defaults.public_url,
-        api_docs=defaults.api_docs,
     )
     if not _is_loopback(settings.host) and not settings.secure_cookies:
         log.warning("Listening on %s over plain HTTP. Put PulseOps behind HTTPS and set "

@@ -58,9 +58,17 @@ class Settings:
     log_format: str = "auto"
     latency_unit: str = "ms"
     db_url: Optional[str] = None  # database to monitor; secret, so env/.env only
+    redis_url: Optional[str] = None  # Redis to monitor; secret too
+    http_checks: str = ""  # "name=url,url,..." health checks
+    http_check_interval: float = 30.0
+    http_slow_ms: float = 2000.0  # a check answering slower than this for 2 minutes is an incident
     secure_cookies: bool = False  # set when served over HTTPS
     public_url: Optional[str] = None  # base URL used in password-reset links
     api_docs: bool = False  # expose /docs; off unless asked for
+
+    def checks(self):
+        from pulseops.collectors.http_check import parse_checks
+        return parse_checks(self.http_checks)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -76,6 +84,10 @@ class Settings:
             log_format=_env("LOG_FORMAT", cls.log_format),
             latency_unit=_env("LATENCY_UNIT", cls.latency_unit),
             db_url=_env("DB_URL") or None,
+            redis_url=_env("REDIS_URL") or None,
+            http_checks=_env("HTTP_CHECKS"),
+            http_check_interval=float(_env("HTTP_CHECK_INTERVAL", str(cls.http_check_interval))),
+            http_slow_ms=float(_env("HTTP_SLOW_MS", str(cls.http_slow_ms))),
             disk_path=_env("DISK_PATH") or None,
             cleanup=_env("CLEANUP", "1").lower() not in ("0", "false", "no", "off"),
             secure_cookies=_flag("SECURE_COOKIES"),
@@ -94,6 +106,11 @@ class Settings:
             raise ValueError(f"log format must be one of {', '.join(LOG_FORMATS)}")
         if self.latency_unit not in LATENCY_UNITS:
             raise ValueError(f"latency unit must be one of {', '.join(LATENCY_UNITS)}")
+        if not 5 <= self.http_check_interval <= 60:  # incidents ignore data older than 2 minutes
+            raise ValueError("health check interval must be between 5 and 60 seconds")
+        if not 50 <= self.http_slow_ms <= 60_000:
+            raise ValueError("PULSEOPS_HTTP_SLOW_MS must be between 50 and 60000")
+        self.checks()  # raises on a bad PULSEOPS_HTTP_CHECKS
         if self.disk_path and not os.path.isdir(self.disk_path):
             raise ValueError(f"PULSEOPS_DISK_PATH {self.disk_path} is not a folder")
         if self.public_url and not self.public_url.startswith(("http://", "https://")):

@@ -9,6 +9,7 @@ One Python process, one SQLite file, no external services.
 - **System**: CPU, memory, swap, disk, load and network via psutil.
 - **API**: latency percentiles, throughput, errors and slowest routes, read from your access log.
 - **Database**: PostgreSQL or MySQL connection usage, through a read-only monitoring user.
+- **Services**: HTTP health checks of your sites and APIs, and Redis memory and clients.
 - **Apps**: memory and CPU per app (Chrome's 40 helpers are one row), growth, and a *Growing* flag
   for leaks. Memory, CPU and DB-connection incidents name the app most likely behind them.
 - **Cleanup**: find caches, old logs, old downloads and screenshots, and move the ones you pick to
@@ -96,6 +97,18 @@ cp .env.example .env && chmod 600 .env
 The URL is read from the environment or `.env` only, never from a command-line flag, so the
 password doesn't show up in `ps` or shell history.
 
+### Health checks and Redis
+
+```bash
+# in .env
+PULSEOPS_HTTP_CHECKS=shop=https://shop.example.com/health,api=http://localhost:3000/healthz
+PULSEOPS_REDIS_URL=redis://pulseops:<password>@localhost:6379/0    # needs: pip install -e ".[redis]"
+```
+
+Each URL is fetched every 30 s. A check is *down* after two failures in a row and *slow* when it
+averages over 2 s for two minutes. For Redis, give PulseOps a user that may only run `INFO` and
+`PING` (see [docs/SECURITY.md](docs/SECURITY.md#read-only-redis-user)). Both show on the **Services** page.
+
 ### Apps
 
 Every process is scanned every 15 s and grouped into apps: macOS app bundles, systemd services,
@@ -151,6 +164,10 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_LOG_FORMAT` | `auto` | `auto`, `json`, `logfmt`, `access` |
 | `PULSEOPS_LATENCY_UNIT` | `ms` | Unit for latency values without a suffix |
 | `PULSEOPS_DB_URL` | – | Database to monitor (secret) |
+| `PULSEOPS_HTTP_CHECKS` | – | Health checks, `name=url,...` (up to 20) |
+| `PULSEOPS_HTTP_CHECK_INTERVAL` | `30` | Seconds between checks (5–60) |
+| `PULSEOPS_HTTP_SLOW_MS` | `2000` | A check slower than this for 2 minutes is an incident |
+| `PULSEOPS_REDIS_URL` | – | Redis to monitor (secret) |
 | `PULSEOPS_SECURE_COOKIES` | `0` | Set to `1` when served over HTTPS |
 | `PULSEOPS_PUBLIC_URL` | – | Base URL used in reset links, e.g. `https://ops.example.com` |
 | `PULSEOPS_API_DOCS` | `0` | Set to `1` to expose `/docs` |
@@ -168,12 +185,15 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | API errors | More than 5 % of requests return 5xx |
 | DB connections | Connections predicted to reach 90 % of the limit within 30 min |
 | DB unreachable | The database doesn't answer for 30 s |
+| Health check down / slow | Two failed checks in a row / slower than 2 s for 2 minutes |
+| Redis memory / clients | Predicted to reach 90 % of `maxmemory` / `maxclients` within 30 min |
+| Redis unreachable | Redis doesn't answer for 30 s |
 
 ## Project layout
 
 ```
 pulseops/
-├── collectors/   system, processes, access_log, database, simulated samplers
+├── collectors/   system, processes, access_log, database, http_check, redis_server, simulated
 ├── web/          FastAPI app, security middleware, routes
 ├── static/       dashboard (vanilla JS modules, one CSS file, no build step)
 ├── predictors.py alert rules and incident engine
