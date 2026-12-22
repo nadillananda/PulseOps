@@ -260,6 +260,7 @@ def _mb(value: float) -> str:
     return f"{value / 1024:.1f} GB" if value >= 1024 else f"{value:.0f} MB"
 
 
+HOST_KINDS = frozenset({"cpu_overload", "disk_full", "memory_exhaustion", "host_down"})  # "<kind>@<host>"
 APP_LEAK_KIND = "app_leak"  # the settings key for every "Memory leak in <app>" incident
 HORIZON_LIMITS_S = (5 * 60, 7 * 24 * 3600)
 
@@ -323,7 +324,11 @@ class IncidentEngine:
         self.apps = apps
         self.last_ids: Dict[str, int] = {}  # kind -> id of the incident the last change was about
         self.settings: Dict[str, RuleSetting] = {}
+        self.host_rules: List[AnyRule] = []  # per remote agent, set by the agent watcher
         self.reload_settings()
+
+    def set_host_rules(self, rules: Sequence[AnyRule]) -> None:
+        self.host_rules = list(rules)
 
     def reload_settings(self) -> None:
         """Pick up limits changed from the dashboard (stored, so they survive restarts)."""
@@ -337,7 +342,7 @@ class IncidentEngine:
     def current_rules(self, now: Optional[float] = None) -> List[AnyRule]:
         """The rules as they apply now on this machine, with admins' changes, including disabled ones."""
         now = time.time() if now is None else now
-        rules = [apply_setting(r, self.settings.get(r.kind)) for r in self._effective_rules(now)]
+        rules = [apply_setting(r, self.settings.get(r.kind)) for r in (*self._effective_rules(now), *self.host_rules)]
         if self.apps is not None:
             rules.append(apply_setting(APP_LEAK, self.settings.get(APP_LEAK_KIND)))
         return rules
@@ -360,7 +365,16 @@ class IncidentEngine:
             self._apply(rule.kind, rule.source, rule.title, finding, now, changes)
         if self.apps is not None:
             self._app_leaks(now, changes)
+        self._close_orphans(now, changes)
         return changes
+
+    def _close_orphans(self, now: float, changes: List[Tuple[str, str]]) -> None:
+        """A host that was removed or switched off has no rules any more; its open incidents still close."""
+        kinds = {r.kind for r in self.host_rules}
+        for incident in self.store.incidents(status="open", limit=200)[0]:
+            kind = incident["kind"]
+            if kind.partition("@")[0] in HOST_KINDS and "@" in kind and kind not in kinds:
+                self._apply(kind, incident["source"], incident["title"], None, now, changes)
 
     def _effective_rules(self, now: float) -> List[AnyRule]:
         """On macOS (memory pressure is being recorded) memory exhaustion follows the pressure."""

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e), alert rules (5f), disk folders (5g) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e), alert rules (5f), disk folders (5g), remote agents (5h) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -389,6 +389,29 @@ Checked on this Mac: a full scan of the home folder (~91 GB, 770 000 files, 275 
 not be read, and no privacy prompt is triggered by the default list (protected folders are never
 opened).
 
+## 5h. Feature: other machines (agents) (v0.5)
+
+One dashboard for a few machines, without installing a separate monitoring server.
+
+| ID | Requirement | Status |
+|---|---|---|
+| G1 | `pulseops agent --server https://…` sends a machine's CPU, memory (memory pressure on macOS), swap, disk, load and network every 5 s, in batches every 15 s. Its token comes from `PULSEOPS_AGENT_TOKEN` (environment or `.env`), never the command line. | Done |
+| G2 | While the server can't be reached the agent keeps up to an hour of samples and sends them when it is back, backing off from 15 s to 5 minutes; a refused token is reported once, not every few seconds. | Done |
+| G3 | The agent only sends over HTTPS (plain HTTP only to this machine), so the token can't be read on the way. | Done |
+| G4 | Admins add a host on the Hosts page and get its token once (only a hash is stored); they can switch a host off, make a new token (the old one stops working) or remove it. Every change is logged. | Done |
+| G5 | The server accepts only the agent's own system metrics (a fixed list), with sane times (no more than an hour old, a minute ahead) and finite values, at most once a second per host, within the 64 KB body limit. | Done |
+| G6 | Each host gets its own CPU, memory (memory pressure for macOS hosts) and disk rules, changeable under Settings, plus "<host> stopped reporting" after 90 s of silence. A host that is switched off or removed has its open incidents closed. | Done |
+| G7 | New **Hosts** page: every host (this machine included) with status, CPU, memory, disk and last data; each host opens to its own charts. The demo has three hosts, one of which goes silent for 3 minutes every 30. | Done |
+
+Checked on this Mac with a real server and a real `pulseops agent`: the host was online with its
+numbers and its four rules within 25 s; stopping the agent opened "stopped reporting" after ~95 s and
+starting it again closed it; across a 60-second server outage the agent kept its samples and sent
+them afterwards (no gap in the chart, one warning and one "sending again" in its log); switching the
+host off made the agent log one clear 403 message. The token never appeared in the agent's log.
+
+Not covered yet: the Apps page, API, database and folder data stay per machine; an agent sends
+system metrics only.
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -445,6 +468,8 @@ pulseops/
 ├── forecast.py         Trend fitting and time-to-threshold
 ├── attribution.py      Likely causes: each app's share of the rise (v0.3)
 ├── predictors.py       Alert rules and the incident engine
+├── agents.py           Remote hosts: tokens, allowed metrics, per-host rules (v0.5)
+├── agent.py            `pulseops agent`: sends this machine's metrics to a server (v0.5)
 ├── notify.py           Webhook, Slack and email notifications (v0.5)
 ├── cleanup.py          Cleanup scan and moves to the Trash (v0.4)
 ├── collectors/
@@ -461,7 +486,7 @@ pulseops/
 │   ├── security.py     Security headers, body limit, origin check, login throttle
 │   ├── deps.py         Session and role dependencies
 │   ├── schemas.py      Request bodies (strict validation)
-│   └── routes/         auth, users, metrics, rules, incidents, apps, services, disk, notifications, cleanup, pages
+│   └── routes/         auth, users, metrics, rules, incidents, apps, services, disk, agents, notifications, cleanup, pages
 └── static/
     ├── index.html, login.html, reset.html
     ├── css/app.css     Design tokens (dark + light) and all components
@@ -495,9 +520,12 @@ pulseops/
 | `incident_causes` (v0.3) | Likely causes saved with each incident |
 | `cleanup_actions` (v0.4) | What was moved to the Trash, by whom, and its size |
 | `notification_log` (v0.5) | Each notification sent or failed: channel, event, incident, error type (last 500) |
+| `agents` (v0.5) | Remote hosts: name, sha256 of the token, platform, last data and address, on/off |
 | `folder_sizes` (v0.5) | Size and file count of each measured folder per scan, kept 48 h |
 | `rule_settings` (v0.5) | Alert rules changed from the dashboard: limit, warn-ahead time, on/off, who and when |
 
 ## 8. Future work
 
-- Remote agents reporting to one server.
+- Apps, folders and services for remote hosts (agents send system metrics only for now).
+- Choosing who gets which notification (per host, per severity).
+- Checking the MySQL, Redis, Slack and mail paths against real services (see "Not checked" notes).

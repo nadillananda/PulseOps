@@ -19,7 +19,7 @@ Kind = Path(..., min_length=1, max_length=120, pattern=r"^[\x20-\x7e]+$")
 def _defaults(engine: IncidentEngine) -> dict:
     """kind -> the rule before any admin change (the rule as this machine would use it)."""
     now = time.time()
-    base = {r.kind: r for r in (*DEFAULT_RULES, MEMORY_PRESSURE, *engine.rules)}
+    base = {r.kind: r for r in (*DEFAULT_RULES, MEMORY_PRESSURE, *engine.rules, *engine.host_rules)}
     for rule in engine._effective_rules(now):  # on macOS memory exhaustion is the pressure rule
         base[rule.kind] = rule
     base[APP_LEAK_KIND] = APP_LEAK

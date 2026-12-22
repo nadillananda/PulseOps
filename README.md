@@ -10,6 +10,7 @@ One Python process, one SQLite file, no external services.
 - **API**: latency percentiles, throughput, errors and slowest routes, read from your access log.
 - **Database**: PostgreSQL or MySQL connection usage, through a read-only monitoring user.
 - **Services**: HTTP health checks of your sites and APIs, and Redis memory and clients.
+- **Hosts**: other machines send their CPU, memory and disk here with `pulseops agent`.
 - **Apps**: memory and CPU per app (Chrome's 40 helpers are one row), growth, and a *Growing* flag
   for leaks. Memory, CPU and DB-connection incidents name the app most likely behind them.
 - **Cleanup**: find caches, old logs, old downloads and screenshots, and move the ones you pick to
@@ -159,6 +160,21 @@ deleted, so it can be put back until you empty the Trash. Each item is checked a
 moves, and every move is logged. In `--simulate` mode it cleans a generated fake home folder.
 Set `PULSEOPS_CLEANUP=0` to turn it off.
 
+## Other machines
+
+Watch a few machines from one dashboard. On the **Hosts** page an admin adds a host and copies its
+token (shown once). On that machine, install PulseOps the same way, then:
+
+```bash
+echo 'PULSEOPS_AGENT_TOKEN=<token>' >> .env && chmod 600 .env
+pulseops agent --server https://ops.example.com
+```
+
+The agent sends CPU, memory, disk, load and network every 5 s, keeps up to an hour of samples if
+the server is unreachable, and only talks HTTPS (plain HTTP only to `localhost`). Each host gets
+its own CPU, memory and disk incidents, and "stopped reporting" after 90 s of silence. Admins can
+switch a host off, give it a new token or remove it.
+
 ## Accounts
 
 | Command | |
@@ -201,6 +217,7 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_NOTIFY_EMAIL` / `_EMAIL_FROM` | – | Who gets the email (comma-separated) / sender address |
 | `PULSEOPS_NOTIFY_SEVERITY` | `warning` | `critical` to send only critical incidents |
 | `PULSEOPS_NOTIFY_ON` | `opened,escalated,resolved` | Which changes send a message |
+| `PULSEOPS_AGENT_TOKEN` | – | On a host running `pulseops agent`: its token from the Hosts page (secret) |
 | `PULSEOPS_SECURE_COOKIES` | `0` | Set to `1` when served over HTTPS |
 | `PULSEOPS_PUBLIC_URL` | – | Base URL used in reset links, e.g. `https://ops.example.com` |
 | `PULSEOPS_API_DOCS` | `0` | Set to `1` to expose `/docs` |
@@ -230,6 +247,7 @@ Defaults below. Admins can change a rule's limit, how far ahead it warns, or swi
 ```
 pulseops/
 ├── collectors/   system, processes, folders, access_log, database, http_check, redis_server, simulated
+├── agent.py      `pulseops agent` (the sending side); agents.py is the receiving side
 ├── web/          FastAPI app, security middleware, routes
 ├── static/       dashboard (vanilla JS modules, one CSS file, no build step)
 ├── predictors.py alert rules and incident engine

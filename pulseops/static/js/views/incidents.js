@@ -35,7 +35,7 @@ export default {
       chipGroup({ label: "Source", value: filters.source, onChange: (source) => apply({ source }), options: [
         { value: "", label: "All sources" }, { value: "system", label: "System" },
         { value: "api", label: "API" }, { value: "database", label: "Database" },
-        { value: "services", label: "Services" }] }));
+        { value: "services", label: "Services" }, { value: "hosts", label: "Hosts" }] }));
 
     const count = h("span", { class: "num" });
     const list = h("div", { class: "incident-list", "aria-live": "polite" });

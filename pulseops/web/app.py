@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from pulseops.accounts import AccountError, Accounts
+from pulseops.agents import Agents, host_rules, watch_agents
 from pulseops.attribution import Attributor
 from pulseops.cleanup import Cleanup, Trash, seed_demo_home
 from pulseops.collectors import collector_loop
@@ -24,14 +25,16 @@ from pulseops.collectors.folders import FolderScanner, folder_loop
 from pulseops.collectors.http_check import HttpCheckSampler
 from pulseops.collectors.processes import AppTracker, ProcessSampler, process_loop
 from pulseops.collectors.redis_server import RedisSampler
-from pulseops.collectors.simulated import DEMO_CHECKS, SimulatedFolderScanner, SimulatedProcessSampler, SimulatedSampler
+from pulseops.collectors.simulated import (DEMO_CHECKS, SimulatedFolderScanner, SimulatedHosts,
+                                          SimulatedProcessSampler, SimulatedSampler)
 from pulseops.collectors.system import SystemSampler
 from pulseops.config import Settings
 from pulseops.db import Database
 from pulseops.notify import Notifier
 from pulseops.predictors import DEFAULT_RULES, IncidentEngine, http_rules, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, cleanup, disk, incidents, metrics, notifications, pages, rules, services, users
+from pulseops.web.routes import (agents as agent_routes, apps, auth, cleanup, disk, incidents, metrics, notifications,
+                                 pages, rules, services, users)
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -56,6 +59,8 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
                             attribute=Attributor(store, tracker), apps=lambda: tracker.latest)
     # Created up front so a bad URL or missing driver stops start-up with a clear message.
     notifier = Notifier(settings.notify(), store)
+    agents = Agents(db)
+    engine.set_host_rules(host_rules(agents.list()))
     real = not settings.simulate
     samplers = {
         "database": DatabaseSampler(settings.db_url) if settings.db_url and real else None,
@@ -65,7 +70,8 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jobs = _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier) if background else []
+        jobs = _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier, agents) \
+            if background else []
         tasks = [asyncio.create_task(job) for job in jobs]
         if accounts.count_users() == 0:
             log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
@@ -90,6 +96,8 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.apps = tracker
     app.state.checks = checks
     app.state.notifier = notifier
+    app.state.agents = agents
+    app.state.agent_last_ingest = {}
     app.state.folders = None  # set when the folder scan starts
     app.state.folder_interval = DEMO_FOLDER_INTERVAL_S if settings.simulate else settings.folder_scan_interval
     app.state.cleanup = _cleanup(settings)
@@ -98,7 +106,8 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, rules, incidents, apps, services, disk, notifications, cleanup, users):
+    for module in (pages, auth, metrics, rules, incidents, apps, services, disk, agent_routes, notifications, cleanup,
+                   users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -117,7 +126,7 @@ def _cleanup(settings: Settings) -> Optional[Cleanup]:
     return Cleanup(Path.home())
 
 
-def _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier):
+def _background_jobs(app, settings, store, accounts, engine, tracker, samplers, notifier, agents):
     interval, process_interval = settings.sample_interval, settings.process_interval
     jobs = []
     if settings.simulate:
@@ -127,6 +136,9 @@ def _background_jobs(app, settings, store, accounts, engine, tracker, samplers, 
         processes.backfill(store, tracker, DEMO_HISTORY_S, process_interval)
         jobs.append(collector_loop(store, sampler, interval))
         jobs.append(process_loop(store, processes, tracker, process_interval))
+        hosts = SimulatedHosts(sampler, agents)
+        hosts.backfill(store, DEMO_HISTORY_S, interval)
+        jobs.append(collector_loop(store, hosts, interval))
         if settings.folder_scan:
             app.state.folders = SimulatedFolderScanner(sampler)
             app.state.folders.backfill(store, DEMO_FOLDER_HISTORY_S, DEMO_FOLDER_INTERVAL_S)
@@ -152,6 +164,7 @@ def _background_jobs(app, settings, store, accounts, engine, tracker, samplers, 
         if settings.access_log:
             jobs.append(log_loop(store, LogTailer(settings.access_log), LatencyAggregator(), interval,
                                  settings.log_format, settings.latency_unit))
+    jobs.append(watch_agents(store, agents, engine))
     jobs.append(predictor_loop(engine, settings.predict_interval, notifier))
     if notifier.enabled:
         log.info("notifications: %s", ", ".join(notifier.settings.channels()))

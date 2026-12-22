@@ -46,7 +46,7 @@ Health-check URLs are shown in the dashboard, so they can't contain a user name 
 
 | # | Item | How it is handled |
 |---|---|---|
-| 1 | Safe API key | PulseOps uses no third-party API keys. The only secrets it reads are the database and Redis URLs and the notification destinations (Slack and webhook URLs, webhook signing key, mail server login), from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print them with the password replaced by `***` (`redact_url`). |
+| 1 | Safe API key | PulseOps uses no third-party API keys; agent tokens are its own (see Agents below). The only secrets it reads are the database and Redis URLs and the notification destinations (Slack and webhook URLs, webhook signing key, mail server login), from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print them with the password replaced by `***` (`redact_url`). |
 | 2 | Don't publish `.env` | `.gitignore` excludes `.env` and `.env.*`; only `.env.example` with placeholders is committed. PulseOps warns at start-up if `.env` is readable by other users. |
 | 3 | No hard-coded secrets | No passwords, tokens or keys in the code. Session, CSRF and reset tokens come from `secrets.token_urlsafe`. Demo and test accounts are created at run time with random passwords. |
 | 4 | Check git for secrets | The repository was scanned before each push (patterns for keys, tokens, private keys, passwords, connection strings with credentials, `.env`/`.db` files). Run it again before you push, e.g. `gitleaks detect` or `git grep -nIE "(password|secret|token|api[_-]?key)\s*[:=]"`. |
@@ -123,6 +123,20 @@ This is the only feature that changes the machine, so it is narrow on purpose:
 - Set `PULSEOPS_NOTIFY_WEBHOOK_SECRET` and check `X-PulseOps-Signature` (`sha256=` HMAC of the
   body) on the receiving side to know a message really came from PulseOps.
 - Only admins can see the settings or send a test message, and tests are limited to one per 10 s.
+
+## Agents (other machines)
+
+- Each agent has its own random 256-bit token. Only its sha256 is stored; the token is shown once,
+  when the host is added or given a new one, and the old one stops working at once.
+- The token is read from `PULSEOPS_AGENT_TOKEN` (environment or `.env`), never a command-line flag,
+  and the agent refuses to send it over plain HTTP to another machine.
+- The ingest endpoint uses the bearer token only (no cookies, so no CSRF). It accepts nothing but a
+  fixed list of system metric names, stored under that host's own prefix (`agent:<host>/…`), so an
+  agent can't write this machine's metrics or another host's. Times must be within the last hour
+  (or a minute ahead), values must be finite, at most 200 samples per request, one request a second
+  per host, and the 64 KB body limit applies.
+- A host that is switched off gets 403; an unknown or replaced token gets 401.
+- Adding, switching off, new tokens and removing are admin-only and logged with the admin's name.
 
 ## Reporting a problem
 

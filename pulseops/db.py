@@ -76,6 +76,19 @@ CREATE TABLE IF NOT EXISTS notification_log (
     error       TEXT NOT NULL DEFAULT ''
 );
 
+-- Other machines sending their metrics here. Only a hash of each agent's token is stored.
+CREATE TABLE IF NOT EXISTS agents (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    token_hash   TEXT NOT NULL UNIQUE,
+    platform     TEXT,
+    created_ts   REAL NOT NULL,
+    created_by   TEXT NOT NULL,
+    last_seen_ts REAL,
+    last_ip      TEXT,
+    enabled      INTEGER NOT NULL DEFAULT 1
+);
+
 -- Size of each measured folder, one row per folder per scan.
 CREATE TABLE IF NOT EXISTS folder_sizes (
     ts     REAL NOT NULL,

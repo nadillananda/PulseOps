@@ -1,5 +1,5 @@
 """Request bodies. Unknown fields are rejected so clients can't set things they shouldn't."""
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,3 +48,23 @@ class RuleUpdateIn(Strict):
     threshold: Optional[Annotated[float, Field(allow_inf_nan=False)]] = None
     horizon_minutes: Optional[Annotated[int, Field(ge=1, le=7 * 24 * 60)]] = None
     enabled: Optional[bool] = None
+
+
+class AgentCreateIn(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
+class AgentUpdateIn(Strict):
+    enabled: bool
+
+
+class SampleIn(Strict):
+    ts: Annotated[float, Field(allow_inf_nan=False)]
+    metrics: Dict[Annotated[str, Field(max_length=40)], float]
+
+
+class IngestIn(Strict):
+    """What an agent sends: a batch of samples of its system metrics."""
+
+    platform: Literal["darwin", "linux", "win32", "other"] = "other"
+    samples: Annotated[List[SampleIn], Field(min_length=1, max_length=200)]

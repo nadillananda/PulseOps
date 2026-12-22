@@ -25,6 +25,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     try:
         if args.command == "users":
             _users(args, defaults)
+        elif args.command == "agent":
+            _agent(args, defaults)
         else:
             _run(args, defaults)
     except (ValueError, RuntimeError) as exc:
@@ -52,6 +54,11 @@ def _parser(defaults: Settings) -> argparse.ArgumentParser:
     # Every users action takes --data-file, so it can go after the action name.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--data-file", default=defaults.data_file, help="PulseOps database file (default: %(default)s)")
+
+    agent = sub.add_parser("agent", help="send this machine's metrics to a PulseOps server (token in "
+                                         "PULSEOPS_AGENT_TOKEN)")
+    agent.add_argument("--server", required=True, help="the PulseOps server, e.g. https://ops.example.com")
+    agent.add_argument("--interval", type=float, default=5.0, help="seconds between samples (default 5)")
 
     users = sub.add_parser("users", help="manage dashboard accounts")
     users_sub = users.add_subparsers(dest="action", required=True)
@@ -94,6 +101,17 @@ def _run(args: argparse.Namespace, defaults: Settings) -> None:
     # Open dashboards keep a live stream open; without a limit, stopping waits for them forever.
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_level="info",
                 server_header=False, timeout_graceful_shutdown=SHUTDOWN_GRACE_S)
+
+
+def _agent(args: argparse.Namespace, defaults: Settings) -> None:
+    from pulseops.agent import AgentClient
+    from pulseops.collectors.system import SystemSampler
+
+    if not 1 <= args.interval <= 300:
+        raise ValueError("--interval must be between 1 and 300 seconds")
+    token = os.environ.get("PULSEOPS_AGENT_TOKEN", "").strip()
+    AgentClient(args.server, token, SystemSampler(defaults.disk_path), interval=args.interval,
+                send_every=max(15.0, args.interval)).run()
 
 
 def _is_loopback(host: str) -> bool:

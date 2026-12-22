@@ -3,7 +3,7 @@ import { badge, chartCard, statTile } from "../components.js";
 import { clockTime, duration, formatMB, formatValue, h, timeAgo } from "../dom.js";
 import { live } from "../live.js";
 
-export const SOURCE_LABELS = { system: "System", api: "API", database: "Database", services: "Services" };
+export const SOURCE_LABELS = { system: "System", api: "API", database: "Database", services: "Services", hosts: "Hosts" };
 
 /** macOS memory pressure tile: the kernel's level, as Activity Monitor shows it. Hidden elsewhere. */
 export function pressureTile() {

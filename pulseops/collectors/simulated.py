@@ -16,6 +16,7 @@ import random
 import time
 from typing import Dict, List, Optional
 
+from pulseops.agents import metric
 from pulseops.collectors.folders import FolderSize
 from pulseops.collectors.http_check import DOWN, LATENCY, STATUS, UP, Check
 from pulseops.collectors.processes import AppTracker, Proc, Scan, rows_to_store
@@ -296,3 +297,59 @@ class SimulatedFolderScanner:
         while t < end:
             store.insert_folder_sizes(t, [(f.label, f.bytes, f.files) for f in self.sizes(t)])
             t += interval
+
+
+class SimulatedHosts:
+    """Three demo agents. worker-1 (a Mac) goes silent for 3 minutes every 30, so "stopped reporting" shows."""
+
+    HOSTS = (("web-1", "linux", "10.0.0.21"), ("db-1", "linux", "10.0.0.22"), ("worker-1", "darwin", "10.0.0.23"))
+    SILENT_EVERY_S, SILENT_START_S, SILENT_LEN_S = 1800, 1500, 180
+
+    def __init__(self, system: SimulatedSampler, agents) -> None:
+        self.system = system
+        self.agents = agents
+        self._rng = random.Random(5)
+        known = {a["name"] for a in agents.list()}
+        for name, _, _ in self.HOSTS:
+            if name not in known:
+                agents.create(name, "demo")  # the token is never shown: nothing real connects
+
+    def silent(self, name: str, t: float) -> bool:
+        phase = (t - self.system.anchor) % self.SILENT_EVERY_S - self.SILENT_START_S
+        return name == "worker-1" and 0 <= phase < self.SILENT_LEN_S
+
+    def values(self, name: str, t: float) -> Dict[str, float]:
+        noise = self._rng.gauss
+        if name == "web-1":
+            cpu, mem, disk = 35 + 12 * math.sin(t / 50), 62.0, 48.0
+        elif name == "db-1":
+            cpu, mem, disk = 22 + 5 * math.sin(t / 80), 78.0, 71.0
+        else:
+            cpu, mem, disk = 15 + 70 * self.system.burst(t), 70.0, 55.0
+        out = {"cpu.percent": _clamp(cpu + noise(0, 3)), "mem.percent": _clamp(mem + noise(0, 0.5)),
+               "disk.percent": disk + noise(0, 0.02), "load.1m": max(0.0, cpu / 25 + noise(0, 0.1)),
+               "net.recv_kbps": abs(noise(220, 60)), "net.sent_kbps": abs(noise(90, 30))}
+        if name == "worker-1":
+            out.update({"mem.pressure": 45 + noise(0, 1), "mem.pressure_level": 1.0})
+        return out
+
+    def sample(self, ts: Optional[float] = None) -> Dict[str, float]:
+        t = time.time() if ts is None else ts
+        ids = {a["name"]: a["id"] for a in self.agents.list()}
+        out: Dict[str, float] = {}
+        for name, platform, ip in self.HOSTS:
+            if name not in ids or self.silent(name, t):
+                continue
+            out.update({metric(name, k): v for k, v in self.values(name, t).items()})
+            if ts is None:
+                self.agents.seen(ids[name], ip, platform, t)
+        return out
+
+    def backfill(self, store: Store, seconds: float, interval: float, now: Optional[float] = None) -> None:
+        end = time.time() if now is None else now
+        rows, t = [], end - seconds
+        while t < end:
+            rows.extend((t, name, value) for name, value in self.sample(t).items())
+            t += interval
+        store.insert_many(rows)
+        self.sample()  # marks the demo hosts as seen now
