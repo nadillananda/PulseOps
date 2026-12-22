@@ -62,9 +62,26 @@ class Settings:
     http_checks: str = ""  # "name=url,url,..." health checks
     http_check_interval: float = 30.0
     http_slow_ms: float = 2000.0  # a check answering slower than this for 2 minutes is an incident
+    # Notifications. Destinations are secrets: environment or .env only.
+    notify_webhook: Optional[str] = None
+    notify_webhook_secret: Optional[str] = None
+    notify_slack: Optional[str] = None
+    smtp_url: Optional[str] = None
+    notify_email_from: Optional[str] = None
+    notify_email: str = ""  # comma-separated addresses
+    notify_severity: str = "warning"  # least severe incident worth a message
+    notify_on: str = "opened,escalated,resolved"
     secure_cookies: bool = False  # set when served over HTTPS
     public_url: Optional[str] = None  # base URL used in password-reset links
     api_docs: bool = False  # expose /docs; off unless asked for
+
+    def notify(self):
+        from pulseops.notify import NotifySettings
+        split = lambda text: tuple(p.strip() for p in text.split(",") if p.strip())  # noqa: E731
+        return NotifySettings(
+            webhook_url=self.notify_webhook, webhook_secret=self.notify_webhook_secret, slack_url=self.notify_slack,
+            smtp_url=self.smtp_url, email_from=self.notify_email_from, email_to=split(self.notify_email),
+            min_severity=self.notify_severity, events=split(self.notify_on), dashboard_url=self.public_url)
 
     def checks(self):
         from pulseops.collectors.http_check import parse_checks
@@ -88,6 +105,14 @@ class Settings:
             http_checks=_env("HTTP_CHECKS"),
             http_check_interval=float(_env("HTTP_CHECK_INTERVAL", str(cls.http_check_interval))),
             http_slow_ms=float(_env("HTTP_SLOW_MS", str(cls.http_slow_ms))),
+            notify_webhook=_env("NOTIFY_WEBHOOK") or None,
+            notify_webhook_secret=_env("NOTIFY_WEBHOOK_SECRET") or None,
+            notify_slack=_env("NOTIFY_SLACK") or None,
+            smtp_url=_env("SMTP_URL") or None,
+            notify_email_from=_env("NOTIFY_EMAIL_FROM") or None,
+            notify_email=_env("NOTIFY_EMAIL"),
+            notify_severity=_env("NOTIFY_SEVERITY", cls.notify_severity),
+            notify_on=_env("NOTIFY_ON", cls.notify_on),
             disk_path=_env("DISK_PATH") or None,
             cleanup=_env("CLEANUP", "1").lower() not in ("0", "false", "no", "off"),
             secure_cookies=_flag("SECURE_COOKIES"),
@@ -111,6 +136,7 @@ class Settings:
         if not 50 <= self.http_slow_ms <= 60_000:
             raise ValueError("PULSEOPS_HTTP_SLOW_MS must be between 50 and 60000")
         self.checks()  # raises on a bad PULSEOPS_HTTP_CHECKS
+        self.notify().validate()
         if self.disk_path and not os.path.isdir(self.disk_path):
             raise ValueError(f"PULSEOPS_DISK_PATH {self.disk_path} is not a folder")
         if self.public_url and not self.public_url.startswith(("http://", "https://")):

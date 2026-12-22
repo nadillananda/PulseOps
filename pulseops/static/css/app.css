@@ -515,3 +515,9 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 .check-cell .mono { font-size: 12px; overflow-wrap: anywhere; }
 .warn-text { color: var(--warn); }
 
+/* Settings page */
+.channels { display: grid; gap: 8px; }
+.channel { display: grid; grid-template-columns: 90px 1fr auto; gap: 12px; align-items: center; padding: 8px 0;
+  border-bottom: 1px solid var(--border); min-width: 0; }
+.channel .mono { overflow-wrap: anywhere; }
+.badge:not(.critical):not(.warning):not(.ok):not(.resolved):not(.admin) { background: var(--surface-2); color: var(--text-faint); }

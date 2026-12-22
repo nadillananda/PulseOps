@@ -1,11 +1,15 @@
 """Metric samples and incidents."""
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from pulseops.db import Database
 
 Point = Tuple[float, float]
+
+
+NOTIFICATION_LOG_KEEP = 500
 
 
 class Store:
@@ -86,6 +90,24 @@ class Store:
     def cleanup_history(self, limit: int = 50) -> List[dict]:
         return self.db.all(
             "SELECT ts, username, category, path, size FROM cleanup_actions ORDER BY id DESC LIMIT ?", (limit,))
+
+    # Notifications
+
+    def log_notification(self, ts: float, channel: str, event: str, incident_id: Optional[int], ok: bool,
+                         error: str) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("INSERT INTO notification_log (ts, channel, event, incident_id, ok, error) VALUES (?, ?, ?, ?, ?, ?)",
+                         (ts, channel, event, incident_id, int(ok), error))
+            conn.execute("DELETE FROM notification_log WHERE id <= (SELECT max(id) FROM notification_log) - ?",
+                         (NOTIFICATION_LOG_KEEP,))
+
+    def notifications(self, limit: int = 50) -> List[dict]:
+        rows = self.db.all("SELECT n.ts, n.channel, n.event, n.incident_id, n.ok, n.error, i.title"
+                           " FROM notification_log n LEFT JOIN incidents i ON i.id = n.incident_id"
+                           " ORDER BY n.id DESC LIMIT ?", (limit,))
+        for row in rows:
+            row["ok"] = bool(row["ok"])
+        return rows
 
     # Incidents
 
@@ -173,7 +195,10 @@ class Store:
         if source:
             where.append("source = ?")
             args.append(source)
-        if query:
+        if query and re.fullmatch(r"#\d{1,15}", query.strip()):  # "#12" finds incident 12 (links in notifications)
+            where.append("id = ?")
+            args.append(int(query.strip()[1:]))
+        elif query:
             # Escape LIKE wildcards so the search text is matched literally.
             pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             where.append("(title LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\')")

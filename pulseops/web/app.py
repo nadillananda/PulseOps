@@ -27,9 +27,10 @@ from pulseops.collectors.simulated import DEMO_CHECKS, SimulatedProcessSampler, 
 from pulseops.collectors.system import SystemSampler
 from pulseops.config import Settings
 from pulseops.db import Database
+from pulseops.notify import Notifier
 from pulseops.predictors import DEFAULT_RULES, IncidentEngine, http_rules, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, pages, services, users
+from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, notifications, pages, services, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -50,6 +51,7 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     engine = IncidentEngine(store, rules=(*DEFAULT_RULES, *http_rules(checks, settings.http_slow_ms)),
                             attribute=Attributor(store, tracker), apps=lambda: tracker.latest)
     # Created up front so a bad URL or missing driver stops start-up with a clear message.
+    notifier = Notifier(settings.notify(), store)
     real = not settings.simulate
     samplers = {
         "database": DatabaseSampler(settings.db_url) if settings.db_url and real else None,
@@ -59,7 +61,7 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jobs = _background_jobs(settings, store, accounts, engine, tracker, samplers) if background else []
+        jobs = _background_jobs(settings, store, accounts, engine, tracker, samplers, notifier) if background else []
         tasks = [asyncio.create_task(job) for job in jobs]
         if accounts.count_users() == 0:
             log.warning("No users yet. Create an admin with: pulseops users add <name> --role admin")
@@ -83,13 +85,14 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.state.engine = engine
     app.state.apps = tracker
     app.state.checks = checks
+    app.state.notifier = notifier
     app.state.cleanup = _cleanup(settings)
     app.state.throttle = LoginThrottle()
 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, incidents, apps, services, cleanup, users):
+    for module in (pages, auth, metrics, incidents, apps, services, notifications, cleanup, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -108,7 +111,7 @@ def _cleanup(settings: Settings) -> Optional[Cleanup]:
     return Cleanup(Path.home())
 
 
-def _background_jobs(settings, store, accounts, engine, tracker, samplers):
+def _background_jobs(settings, store, accounts, engine, tracker, samplers, notifier):
     interval, process_interval = settings.sample_interval, settings.process_interval
     jobs = []
     if settings.simulate:
@@ -136,7 +139,10 @@ def _background_jobs(settings, store, accounts, engine, tracker, samplers):
         if settings.access_log:
             jobs.append(log_loop(store, LogTailer(settings.access_log), LatencyAggregator(), interval,
                                  settings.log_format, settings.latency_unit))
-    jobs.append(predictor_loop(engine, settings.predict_interval))
+    jobs.append(predictor_loop(engine, settings.predict_interval, notifier))
+    if notifier.enabled:
+        log.info("notifications: %s", ", ".join(notifier.settings.channels()))
+        jobs.append(notifier.run())
     jobs.append(_housekeeping(store, accounts, settings.retention_hours * 3600))
     return jobs
 

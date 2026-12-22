@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -336,6 +336,24 @@ Checked: tests probe a real local HTTP server (up, 503, no answer, slow, paralle
 was run against a closed port (unreachable reported, logged once, password masked). Not checked
 against a real Redis server: none is installed here.
 
+## 5e. Feature: notifications (v0.5)
+
+Incidents only helped someone looking at the dashboard.
+
+| ID | Requirement | Status |
+|---|---|---|
+| N1 | Destinations, from the environment only (they are secrets): a webhook (JSON, optionally signed with HMAC-SHA256 in `X-PulseOps-Signature`), a Slack incoming webhook, and email over SMTP (STARTTLS or SMTPS). | Done |
+| N2 | Sent when an incident opens, becomes critical, or resolves (`PULSEOPS_NOTIFY_ON`), for warnings and up or critical only (`PULSEOPS_NOTIFY_SEVERITY`). | Done |
+| N3 | Each message has the severity and title, the incident's message, the likely cause and its share, the time left, and a link to the incident when `PULSEOPS_PUBLIC_URL` is set (the Incidents search finds `#<id>`). | Done |
+| N4 | Sent in the background with 3 retries (after 2, 10 and 30 s), so a slow mail server never holds up predictions. The outcome of each send is logged: channel, event, incident, sent or the error's type. | Done |
+| N5 | Settings page (admins only): which channels are on, with URLs cut to scheme and host; when messages are sent; a "Send test message" button; the last 50 sends. | Done |
+| N6 | A hostile app or route name can't ping a Slack channel or add mail headers; a password is never sent to a mail server without TLS; logs keep only the error type, so tokens in URLs don't leak. | Done |
+
+Checked: a demo server with a local webhook receiver and a local debug mail server delivered both
+incidents it opened as signed webhooks and as emails (likely cause, time left, link), and the test
+button worked from the browser with the secret part of the URL hidden on the page. Not checked
+against real Slack or a real mail provider: that needs your webhook URL or mail account.
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -392,6 +410,7 @@ pulseops/
 ├── forecast.py         Trend fitting and time-to-threshold
 ├── attribution.py      Likely causes: each app's share of the rise (v0.3)
 ├── predictors.py       Alert rules and the incident engine
+├── notify.py           Webhook, Slack and email notifications (v0.5)
 ├── cleanup.py          Cleanup scan and moves to the Trash (v0.4)
 ├── collectors/
 │   ├── system.py       psutil sampler
@@ -406,7 +425,7 @@ pulseops/
 │   ├── security.py     Security headers, body limit, origin check, login throttle
 │   ├── deps.py         Session and role dependencies
 │   ├── schemas.py      Request bodies (strict validation)
-│   └── routes/         auth, users, metrics, incidents, apps, services, cleanup, pages
+│   └── routes/         auth, users, metrics, incidents, apps, services, notifications, cleanup, pages
 └── static/
     ├── index.html, login.html, reset.html
     ├── css/app.css     Design tokens (dark + light) and all components
@@ -441,7 +460,6 @@ pulseops/
 
 ## 8. Future work
 
-- Notifications (webhook, email, Slack) when an incident opens, including the likely cause.
 - Rule thresholds editable from the dashboard.
 - Remote agents reporting to one server.
 - Disk full attribution: which folders grew (needs a safe, bounded directory scan).

@@ -65,6 +65,17 @@ CREATE TABLE IF NOT EXISTS cleanup_actions (
     size       INTEGER NOT NULL
 );
 
+-- Every notification attempt (after retries): which channel, for what, and whether it got through.
+CREATE TABLE IF NOT EXISTS notification_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          REAL NOT NULL,
+    channel     TEXT NOT NULL,
+    event       TEXT NOT NULL,
+    incident_id INTEGER,
+    ok          INTEGER NOT NULL,
+    error       TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     username            TEXT NOT NULL UNIQUE COLLATE NOCASE,

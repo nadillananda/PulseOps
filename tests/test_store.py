@@ -64,3 +64,11 @@ def test_dotenv_does_not_override_real_environment(tmp_path, monkeypatch):
     assert os.environ["PULSEOPS_A"] == "from-file"
     assert os.environ["PULSEOPS_B"] == "quoted value"
     assert os.environ["PULSEOPS_C"] == "from-env"
+
+
+def test_search_by_incident_number(store):
+    first = store.create_incident("a", "system", "warning", "Disk filling up", "Disk is at 90% (#2 in list)", None, 90, now=1)
+    second = store.create_incident("b", "system", "warning", "CPU overload", "CPU high", None, 95, now=2)
+    assert [i["id"] for i in store.incidents(query=f"#{second}")[0]] == [second]
+    assert [i["id"] for i in store.incidents(query=f"#{first}")[0]] == [first]
+    assert store.incidents(query="#999")[0] == []

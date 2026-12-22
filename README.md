@@ -15,6 +15,7 @@ One Python process, one SQLite file, no external services.
 - **Cleanup**: find caches, old logs, old downloads and screenshots, and move the ones you pick to
   the Trash.
 - **Predictions**: trend forecasting (time until a limit is hit) and spike detection.
+- **Notifications**: webhook, Slack or email when an incident opens, gets worse or resolves.
 - **Dashboard**: live charts, incidents with search and filters, ⌘K command palette, light and
   dark themes, admin and viewer accounts, CSV download of any chart and of the Apps list.
 
@@ -109,6 +110,21 @@ Each URL is fetched every 30 s. A check is *down* after two failures in a row an
 averages over 2 s for two minutes. For Redis, give PulseOps a user that may only run `INFO` and
 `PING` (see [docs/SECURITY.md](docs/SECURITY.md#read-only-redis-user)). Both show on the **Services** page.
 
+### Notifications
+
+```bash
+# in .env: any of these
+PULSEOPS_NOTIFY_SLACK=https://hooks.slack.com/services/...
+PULSEOPS_NOTIFY_WEBHOOK=https://example.com/hooks/pulseops    # JSON; set PULSEOPS_NOTIFY_WEBHOOK_SECRET to sign it
+PULSEOPS_SMTP_URL=smtps://user:<password>@smtp.example.com:465
+PULSEOPS_NOTIFY_EMAIL=oncall@example.com
+PULSEOPS_NOTIFY_EMAIL_FROM=pulseops@example.com
+PULSEOPS_PUBLIC_URL=https://ops.example.com                    # adds a link to the incident
+```
+
+Messages name the likely cause and the time left. Admins can send a test message and see what was
+sent on the **Settings** page.
+
 ### Apps
 
 Every process is scanned every 15 s and grouped into apps: macOS app bundles, systemd services,
@@ -168,6 +184,12 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 | `PULSEOPS_HTTP_CHECK_INTERVAL` | `30` | Seconds between checks (5–60) |
 | `PULSEOPS_HTTP_SLOW_MS` | `2000` | A check slower than this for 2 minutes is an incident |
 | `PULSEOPS_REDIS_URL` | – | Redis to monitor (secret) |
+| `PULSEOPS_NOTIFY_SLACK` | – | Slack incoming webhook URL (secret) |
+| `PULSEOPS_NOTIFY_WEBHOOK` / `_SECRET` | – | Webhook URL (secret) and the key that signs its messages |
+| `PULSEOPS_SMTP_URL` | – | `smtp://` (STARTTLS) or `smtps://` mail server with login (secret) |
+| `PULSEOPS_NOTIFY_EMAIL` / `_EMAIL_FROM` | – | Who gets the email (comma-separated) / sender address |
+| `PULSEOPS_NOTIFY_SEVERITY` | `warning` | `critical` to send only critical incidents |
+| `PULSEOPS_NOTIFY_ON` | `opened,escalated,resolved` | Which changes send a message |
 | `PULSEOPS_SECURE_COOKIES` | `0` | Set to `1` when served over HTTPS |
 | `PULSEOPS_PUBLIC_URL` | – | Base URL used in reset links, e.g. `https://ops.example.com` |
 | `PULSEOPS_API_DOCS` | `0` | Set to `1` to expose `/docs` |

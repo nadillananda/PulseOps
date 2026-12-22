@@ -46,7 +46,7 @@ Health-check URLs are shown in the dashboard, so they can't contain a user name 
 
 | # | Item | How it is handled |
 |---|---|---|
-| 1 | Safe API key | PulseOps uses no third-party API keys. The only secrets it reads are `PULSEOPS_DB_URL` and `PULSEOPS_REDIS_URL`, from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print them with the password replaced by `***` (`redact_url`). |
+| 1 | Safe API key | PulseOps uses no third-party API keys. The only secrets it reads are the database and Redis URLs and the notification destinations (Slack and webhook URLs, webhook signing key, mail server login), from the environment or `.env` only, never from a CLI flag (which would show in `ps`) or from the browser. Logs print them with the password replaced by `***` (`redact_url`). |
 | 2 | Don't publish `.env` | `.gitignore` excludes `.env` and `.env.*`; only `.env.example` with placeholders is committed. PulseOps warns at start-up if `.env` is readable by other users. |
 | 3 | No hard-coded secrets | No passwords, tokens or keys in the code. Session, CSRF and reset tokens come from `secrets.token_urlsafe`. Demo and test accounts are created at run time with random passwords. |
 | 4 | Check git for secrets | The repository was scanned before each push (patterns for keys, tokens, private keys, passwords, connection strings with credentials, `.env`/`.db` files). Run it again before you push, e.g. `gitleaks detect` or `git grep -nIE "(password|secret|token|api[_-]?key)\s*[:=]"`. |
@@ -97,6 +97,20 @@ This is the only feature that changes the machine, so it is narrow on purpose:
   modification time as at scan time. Tests swap files for symlinks and folders for links to check this.
 - Screenshot thumbnails are served only for image items of the last scan, after the same checks.
 - Every move is written to the server log and to `cleanup_actions` in the private database.
+
+## Notifications
+
+- Slack and webhook URLs carry their own tokens and the mail URL a password, so all of them are
+  read from the environment only. The Settings page shows them cut to scheme and host, and a failed
+  send is logged by error type only (an error message could quote the URL).
+- Mail is sent over SMTPS or STARTTLS; PulseOps refuses to log in to a mail server that offers
+  neither (except on localhost). Subjects are single-line, so a crafted incident title can't add
+  headers such as `Bcc`.
+- Slack text is escaped, so an app or route name like `<!channel>` can't notify a whole channel or
+  turn into a link.
+- Set `PULSEOPS_NOTIFY_WEBHOOK_SECRET` and check `X-PulseOps-Signature` (`sha256=` HMAC of the
+  body) on the receiving side to know a message really came from PulseOps.
+- Only admins can see the settings or send a test message, and tests are limited to one per 10 s.
 
 ## Reporting a problem
 

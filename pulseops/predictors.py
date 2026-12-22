@@ -274,6 +274,7 @@ class IncidentEngine:
         self.attribute = attribute
         # () -> the latest app snapshot, for app leak incidents. None turns them off.
         self.apps = apps
+        self.last_ids: Dict[str, int] = {}  # kind -> id of the incident the last change was about
 
     def run_once(self, now: Optional[float] = None) -> List[Tuple[str, str]]:
         """Evaluate every rule. Returns what changed, e.g. [("opened", "cpu_overload")]."""
@@ -305,15 +306,19 @@ class IncidentEngine:
             self.store.update_incident(
                 current["id"], finding.severity, finding.message, finding.eta_seconds, finding.value, now)
             self._attach_causes(current["id"], kind, now)
-            changes.append(("updated", kind))
+            worse = current["severity"] == "warning" and finding.severity == "critical"
+            changes.append(("escalated" if worse else "updated", kind))
+            self.last_ids[kind] = current["id"]
         elif finding:
             incident_id = self.store.create_incident(
                 kind, source, finding.severity, title, finding.message, finding.eta_seconds, finding.value, now)
             self._attach_causes(incident_id, kind, now)
             changes.append(("opened", kind))
+            self.last_ids[kind] = incident_id
         elif current and now - current["updated_ts"] >= self.resolve_after_s:
             self.store.resolve_incident(current["id"], now)
             changes.append(("resolved", kind))
+            self.last_ids[kind] = current["id"]
 
     def _app_leaks(self, now: float, changes: List[Tuple[str, str]]) -> None:
         # A memory exhaustion incident already names the culprit; one alert is enough.
@@ -348,12 +353,15 @@ def _rise(causes: Sequence[Cause]) -> float:
     return sum(c.increase for c in causes)
 
 
-async def predictor_loop(engine: IncidentEngine, interval: float) -> None:
+async def predictor_loop(engine: IncidentEngine, interval: float, notifier=None) -> None:
     while True:
         try:
-            for action, kind in engine.run_once():
+            changes = engine.run_once()
+            for action, kind in changes:
                 if action != "updated":
                     log.info("incident %s: %s", action, kind)
+            if notifier is not None:
+                notifier.incident_changes(changes, lambda event, kind: engine.store.incident(engine.last_ids[kind]))
         except Exception:
             log.exception("prediction run failed")
         await asyncio.sleep(interval)

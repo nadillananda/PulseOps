@@ -12,12 +12,13 @@ import database from "./views/database.js";
 import incidents from "./views/incidents.js";
 import overview from "./views/overview.js";
 import services from "./views/services.js";
+import settings from "./views/settings.js";
 import system from "./views/system.js";
 import users from "./views/users.js";
 
 const NAV = [
   { group: "Monitor", views: [overview, system, apps, apiView, database, services, incidents] },
-  { group: "Manage", views: [cleanup, users, account] },
+  { group: "Manage", views: [cleanup, users, settings, account] },
 ];
 const VIEWS = NAV.flatMap((g) => g.views);
 const RANGES = [
