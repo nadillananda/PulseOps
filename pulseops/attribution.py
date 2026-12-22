@@ -16,6 +16,7 @@ CPU_WINDOW_S = 5 * 60
 DB_WINDOW_S = 30 * 60
 TOP = 5
 UNCLEAR_ABOVE = 0.5  # "System & other" share above this means the visible apps don't explain it
+LEAK_PREFIX = "app_leak:"
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,10 @@ def share_of_rise(baseline: Mapping[str, float], current: Mapping[str, float],
         return []
     increases = {app: current.get(app, 0.0) - baseline.get(app, 0.0) for app in {*baseline, *current}}
     rising = sorted(((app, d) for app, d in increases.items() if d > 0), key=lambda x: (-x[1], x[0]))
-    return _with_other([Cause(app, metric, d, min(1.0, d / total_increase)) for app, d in rising],
-                       total_increase, metric)
+    # Apps can add up to more than the machine's rise: shared memory counts once per process, and macOS
+    # compresses other apps while one grows. Then shares are split among the apps so they total 100 %.
+    whole = max(total_increase, sum(d for _, d in rising))
+    return _with_other([Cause(app, metric, d, d / whole) for app, d in rising], total_increase, metric)
 
 
 def _with_other(causes: List[Cause], total: float, metric: str) -> List[Cause]:
@@ -126,6 +129,10 @@ class Attributor:
     def __call__(self, kind: str, now: float) -> Optional[List[Cause]]:
         if kind == "memory_exhaustion" and self.tracker is not None:
             return memory_causes(*self.tracker.window(now - MEMORY_WINDOW_S))
+        if kind.startswith(LEAK_PREFIX) and self.tracker is not None:
+            # A leak warning gets the same breakdown, led by the app it is about even if another grew more.
+            app = kind[len(LEAK_PREFIX):]
+            return sorted(memory_causes(*self.tracker.window(now - MEMORY_WINDOW_S)), key=lambda c: c.app != app)
         if kind == "cpu_overload" and self.tracker is not None:
             return cpu_causes(*self.tracker.window(now - CPU_WINDOW_S))
         if kind == "db_connections":

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | v0.4 built: app attribution (section 5), cleanup (section 5b) |
-| Last updated | 2026-12-18 |
+| Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
 ## 1. Problem
@@ -268,6 +268,25 @@ admins.
 8. Tests cover grouping rules, growth/Growing rules, share calculation, the "cause unclear" case and
    the API validation.
 
+**Results (checked 2026-12-22 on an 8 GB Apple-silicon Mac, macOS, normal user account)**
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | Demo: memory incident's likely cause `node api-server.js`, 90 % of the rise; Apps marks it Growing. |
+| 2 | Pass | `scripts/leak.py` (2 GB over 5 min) marked Growing after 200 s. The "Memory leak in python leak.py" incident opened at 200–220 s naming it as likely cause (95 % of the rise). Memory exhaustion itself did not open: macOS compressed other apps and pressure stayed at warning (~35 % free), so on this Mac the leak warning (A16) is the incident that fires. |
+| 3 | Pass | Google Chrome: one row, 34 processes, same as `ps`. |
+| 4 | Pass | After the leak was stopped and the incident resolved, it still lists `python leak.py` as its cause. |
+| 5 | Pass | 238 processes reported as unreadable = the 238 processes owned by other users. |
+| 6 | Pass | A running `python "<img src=x onerror=alert(1)>.py"` shows as plain text: no element created, no dialog. |
+| 7 | Pass | Headless Chrome: no sideways scrolling at 375 px in light and dark; Tab reaches search, chips, sort headers and each app; Enter opens its details with focus inside; Escape closes them and returns focus. |
+| 8 | Pass | Covered by `tests/test_processes.py`, `tests/test_attribution.py` and `tests/test_web.py`. |
+
+Fixed while checking: leak warnings now carry likely causes, led by the app they are about (another
+app growing at the same time, a real VM here, no longer takes the top spot); and when apps together
+grew more than the machine did (macOS compression, shared memory), their shares are split so they add
+up to 100 % instead of each showing ~100 %. Seen but left as is: an app stays marked Growing for
+about 2.5 minutes after it stops growing, because growth is measured over 15 minutes.
+
 ## 5b. Feature: cleanup (v0.4)
 
 ### Why
@@ -290,13 +309,20 @@ was built on, the disk was 94 % full with ~34 GB of developer caches nobody need
 
 ## 6. Success measures
 
-- A memory leak or connection surge is flagged **at least 10 minutes** before it reaches its limit
-  (checked in simulate mode: the memory incident opens with an ETA around 10 min).
-- In a memory incident, the app behind it is named correctly in the incident itself
-  (no need to open Activity Monitor or `top`).
-- Time from `pip install` to first chart is **under 2 minutes**.
-- The dashboard stays usable on a 375 px wide screen.
-- The app itself uses little: one Python process, one SQLite file.
+| Measure | Result (2026-12-22) |
+|---|---|
+| A memory leak or connection surge is flagged **at least 10 minutes** before it reaches its limit. | Met in demo mode (memory incident opens with an ETA of ~10 min). On the real Mac a 2 GB leak was flagged 200 s in, with ~5 min to go. |
+| In a memory incident, the app behind it is named correctly in the incident itself. | Met (acceptance criteria 1, 2 and 4). |
+| Time from `pip install` to first chart is **under 2 minutes**. | Met: 26 s (fresh virtualenv, nothing cached, Python 3.9: 20 s to install, 6 s to the first chart data). |
+| The dashboard stays usable on a 375 px wide screen. | Met (criterion 7). |
+| The app itself uses little: one Python process, one SQLite file. | Met by design. |
+
+### Checked against real services (2026-12-22)
+
+| Area | Result |
+|---|---|
+| PostgreSQL 17 (C4, C5, A12) | Pass. Monitoring user with only `pg_monitor`: its session reports `transaction_read_only = on`, `CREATE TABLE` is refused (read-only transaction) and reading an app table is refused (no privilege). Counts matched what the test opened: 26 of 27 usable connections, 6 idle in transaction, 1 waiting on a lock. "Database connections near limit" opened naming `checkout-worker` with 88 % of the rise. Stopping the server opened "Database unreachable" within a minute while PulseOps kept running; it resolved after the restart. The password never reached the log (only `pulseops_monitor:***@…`). |
+| MySQL | Not checked: there is no MySQL server on this machine. Only the fake-connection tests cover it. |
 
 ## 7. Architecture
 

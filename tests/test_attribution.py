@@ -44,7 +44,15 @@ def test_cause_unclear_when_apps_explain_under_half():
 
 def test_shared_memory_overcount_is_capped():
     causes = share_of_rise({"a": 0, "b": 0}, {"a": 900, "b": 900}, 1000, "memory")
-    assert all(c.share <= 1 for c in causes) and all(c.app for c in causes)
+    assert [c.share for c in causes] == [0.5, 0.5] and all(c.app for c in causes)
+
+
+def test_overcount_keeps_the_biggest_grower_first():
+    # Seen on a real 8 GB Mac: a 2 GB leak while used memory rose ~300 MB (macOS compressed the rest).
+    causes = share_of_rise({"leak": 0, "tsc": 400, "chrome": 3000}, {"leak": 2060, "tsc": 900, "chrome": 3400}, 300,
+                           "memory")
+    assert [c.app for c in causes] == ["leak", "tsc", "chrome"]
+    assert causes[0].share == pytest.approx(2060 / 2960) and sum(c.share for c in causes) == pytest.approx(1.0)
 
 
 def test_no_rise_means_no_causes():
@@ -176,6 +184,24 @@ def test_fast_leak_far_from_limit_opens_app_leak_incident(store):
     assert "growing 60 MB/min" in incident["message"] and "memory reaches 95%" in incident["message"]
     expected_eta = (0.95 * 16000 - (6000 + 15 * 60)) / 1.0  # MB left / MB per second
     assert incident["eta_seconds"] == pytest.approx(expected_eta, rel=0.02)
+
+
+def test_app_leak_incident_names_the_app_as_likely_cause(store):
+    tracker = leak_tracker()
+    engine = IncidentEngine(store, rules=[], apps=lambda: tracker.latest, attribute=Attributor(store, tracker))
+    engine.run_once(NOW)
+    causes = store.incident_causes(store.open_incident("app_leak:leaky")["id"])
+    top = next(c for c in causes if c["app"])
+    assert top["app"] == "leaky" and top["metric"] == "memory" and top["share"] > 0.9
+
+
+def test_app_leak_names_its_own_app_first_even_if_another_grew_more(store):
+    # Seen on a real Mac: a VM grew faster than the leak the incident was about.
+    tracker = AppTracker()
+    for i in range(61):
+        tracker.add(scan(NOW - (60 - i) * 15, 6000 + 25 * i, [("leaky", 300 + 10 * i, 1), ("vm", 2000 + 15 * i, 5)]))
+    causes = Attributor(store, tracker)("app_leak:leaky", NOW)
+    assert causes[0].app == "leaky" and causes[1].app == "vm" and causes[1].share > causes[0].share
 
 
 def test_slow_growth_is_no_app_leak(store):
