@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.4 built: app attribution (section 5), cleanup (section 5b) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -307,6 +307,17 @@ was built on, the disk was 94 % full with ~34 GB of developer caches nobody need
 | K7 | `--simulate` cleans a generated fake home folder (`demo-home/` next to the data file), never real files. | Done |
 | K8 | `PULSEOPS_CLEANUP=0` turns the feature off. | Done |
 
+## 5c. Feature: CSV export (v0.5)
+
+Charts and the Apps list are often wanted in a spreadsheet or a ticket.
+
+| ID | Requirement | Status |
+|---|---|---|
+| E1 | Every chart card has a download button: the raw samples behind it for the selected time range, one row per sample time, one column per series. | Done |
+| E2 | The Apps page exports the list as shown (same search, sort and Growing filter), with System & other as the last row. | Done |
+| E3 | Cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, tab or CR) get a leading `'`, because app and route names come from other programs. | Done |
+| E4 | Same sign-in and validation as the rest of the API (at most 24 series, 48 h). | Done |
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -413,5 +424,4 @@ pulseops/
 - Rule thresholds editable from the dashboard.
 - Remote agents reporting to one server.
 - Redis and HTTP health-check samplers.
-- Export (CSV) of a chart's data or the Apps list.
 - Disk full attribution: which folders grew (needs a safe, bounded directory scan).

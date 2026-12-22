@@ -3,10 +3,12 @@ import time
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 
 from pulseops.accounts import Session
 from pulseops.collectors.processes import MAX_NAME, AppStat, AppTracker, Snapshot
 from pulseops.forecast import bucketize
+from pulseops.web.csvexport import csv_response, utc
 from pulseops.web.deps import require_user
 
 router = APIRouter(prefix="/api", tags=["apps"])
@@ -36,13 +38,7 @@ def apps(
     if snap is None:
         return {"ts": None, "total_mb": None, "used_mb": None, "other_mb": None, "unreadable": 0,
                 "total": 0, "items": []}
-    items = snap.apps
-    if growing:
-        items = [s for s in items if s.growing]
-    if q:
-        needle = q.casefold()
-        items = [s for s in items if needle in s.app.casefold()]
-    items = sorted(items, key=SORT_KEYS[sort], reverse=True)
+    items = filtered(snap, sort, growing, q)
     return {
         "ts": snap.ts,
         "total_mb": snap.total_mb,
@@ -52,6 +48,32 @@ def apps(
         "total": len(items),
         "items": [{**app_item(s, snap), "history": spark(tracker, s.app, snap.ts)} for s in items[:limit]],
     }
+
+
+@router.get("/apps/export")
+def apps_export(
+    request: Request,
+    sort: Literal["memory", "cpu", "growth"] = "memory",
+    growing: bool = False,
+    q: Optional[str] = Query(None, max_length=100),
+    _: Session = Depends(require_user),
+) -> Response:
+    """The Apps list as CSV, with the same filters as the page. System & other is the last row."""
+    snap = request.app.state.apps.latest
+    header = ["app", "processes", "memory_mb", "memory_percent", "cpu_percent", "growth_mb_per_min", "growing",
+              "running_since_utc"]
+    rows = []
+    if snap is not None:
+        for s in filtered(snap, sort, growing, q):
+            item = app_item(s, snap)
+            rows.append([s.app, s.processes, item["rss_mb"], item["mem_percent"], item["cpu_percent"],
+                         "" if item["growth_mb_per_min"] is None else item["growth_mb_per_min"],
+                         "yes" if s.growing else "no", utc(s.started_ts)])
+        if not growing and not q:
+            other = other_mb(snap)
+            rows.append(["System & other", "", other, round(100 * other / snap.total_mb, 2) if snap.total_mb else "",
+                         "", "", "", ""])
+    return csv_response("apps", header, rows)
 
 
 @router.get("/apps/series")
@@ -93,6 +115,16 @@ def app_processes(request: Request, app: str = AppName, session: Session = Depen
             row["user"] = p.user
         out.append(row)
     return out
+
+
+def filtered(snap: Snapshot, sort: str, growing: bool, q: Optional[str]) -> List[AppStat]:
+    items = snap.apps
+    if growing:
+        items = [s for s in items if s.growing]
+    if q:
+        needle = q.casefold()
+        items = [s for s in items if needle in s.app.casefold()]
+    return sorted(items, key=SORT_KEYS[sort], reverse=True)
 
 
 def app_item(s: AppStat, snap: Snapshot) -> dict:

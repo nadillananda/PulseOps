@@ -15,7 +15,7 @@ One Python process, one SQLite file, no external services.
   the Trash.
 - **Predictions**: trend forecasting (time until a limit is hit) and spike detection.
 - **Dashboard**: live charts, incidents with search and filters, ⌘K command palette, light and
-  dark themes, admin and viewer accounts.
+  dark themes, admin and viewer accounts, CSV download of any chart and of the Apps list.
 
 ## Quick start
 

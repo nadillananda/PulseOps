@@ -120,8 +120,24 @@ export function statTile(spec) {
 /** A card holding a LineChart; `chart` is exposed so pages can feed it data. */
 export function chartCard({ title, iconName, wide = false, ...chartOptions }) {
   const chart = new LineChart({ label: title, ...chartOptions });
-  const el = card({ title, iconName, body: chart.el, className: wide ? "wide" : "" });
+  const csv = downloadButton(`Download ${title} data (CSV)`, () => {
+    const query = new URLSearchParams(chart.metrics.map((m) => ["name", m]));
+    query.set("minutes", String(Math.round(chart.range / 60)));
+    query.set("label", title);
+    return `/api/metrics/export?${query}`;
+  });
+  const el = card({ title, iconName, meta: csv, body: chart.el, className: wide ? "wide" : "" });
   return { el, chart };
+}
+
+/** Icon button that downloads the file at url(); the URL is built on click so it follows the filters. */
+export function downloadButton(title, url, label) {
+  return button({ label, iconName: "download", kind: "ghost", size: "sm", title, onClick: () => {
+    const link = h("a", { href: url(), download: "" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } });
 }
 
 /**

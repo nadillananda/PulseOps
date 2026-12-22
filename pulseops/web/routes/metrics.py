@@ -6,11 +6,12 @@ import time
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from pulseops.accounts import Session
 from pulseops.forecast import bucketize
 from pulseops.predictors import DEFAULT_RULES, MEMORY_PRESSURE
+from pulseops.web.csvexport import csv_response, utc
 from pulseops.web.deps import current_session, require_user
 from pulseops.web.routes.apps import apps_top
 
@@ -50,6 +51,27 @@ def series(
             points = bucketize(points, minutes * 60 / max_points)
         out[name] = [[round(t, 3), round(v, 3)] for t, v in points]
     return out
+
+
+@router.get("/metrics/export")
+def export(
+    request: Request,
+    names: List[str] = Query(..., alias="name"),
+    minutes: float = Query(60, gt=0, le=48 * 60),
+    label: str = Query("metrics", max_length=60),
+    _: Session = Depends(require_user),
+) -> Response:
+    """The raw samples behind a chart as CSV: one row per sample time, one column per metric."""
+    names = list(dict.fromkeys(names))
+    if len(names) > MAX_SERIES or not all(METRIC_NAME.match(n) for n in names):
+        raise HTTPException(422, "Invalid metric names.")
+    store, now = request.app.state.store, time.time()
+    rows: dict = {}
+    for col, name in enumerate(names):
+        for t, v in store.series(name, now - minutes * 60, now):
+            rows.setdefault(round(t, 3), [None] * len(names))[col] = round(v, 4)
+    return csv_response(label, ["time_utc", "unix_time", *names],
+                        ([utc(t), t, *("" if v is None else v for v in values)] for t, values in sorted(rows.items())))
 
 
 @router.get("/rules")

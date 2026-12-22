@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { LineChart, drawSparkline } from "../chart.js";
-import { badge, card, chipGroup, dataTable, emptyState, modal, searchBox, statTile } from "../components.js";
+import { badge, card, chipGroup, dataTable, downloadButton, emptyState, modal, searchBox, statTile } from "../components.js";
 import { formatMB, formatValue, h, timeAgo } from "../dom.js";
 import { icon } from "../icons.js";
 import { live } from "../live.js";
@@ -95,7 +95,13 @@ export default {
     listCard.querySelector(".card-body").append(table.el);
     listCard.append(hint);
 
-    const toolbar = h("div", { class: "toolbar" }, search.el, sortHolder, growingChips);
+    const csv = downloadButton("Download this list (CSV)", () => {
+      const query = new URLSearchParams({ sort: filters.sort });
+      if (filters.growing) query.set("growing", "1");
+      if (filters.q) query.set("q", filters.q);
+      return `/api/apps/export?${query}`;
+    }, "Export CSV");
+    const toolbar = h("div", { class: "toolbar" }, search.el, sortHolder, growingChips, h("span", { class: "grow" }), csv);
     root.append(h("div", { class: "tiles" }, Object.values(tiles).map((tile) => tile.el)), toolbar, unreadable, listCard);
 
     function apply(change) {
