@@ -30,7 +30,7 @@ from pulseops.db import Database
 from pulseops.notify import Notifier
 from pulseops.predictors import DEFAULT_RULES, IncidentEngine, http_rules, predictor_loop
 from pulseops.store import Store
-from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, notifications, pages, services, users
+from pulseops.web.routes import apps, auth, cleanup, incidents, metrics, notifications, pages, rules, services, users
 from pulseops.web.routes.pages import STATIC
 from pulseops.web.security import BodyLimit, LoginThrottle, SecurityHeaders
 
@@ -92,7 +92,7 @@ def create_app(settings: Optional[Settings] = None, background: bool = True) -> 
     app.add_middleware(BodyLimit, max_bytes=64 * 1024)
     app.add_middleware(SecurityHeaders, hsts=settings.secure_cookies)
     _add_error_handlers(app)
-    for module in (pages, auth, metrics, incidents, apps, services, notifications, cleanup, users):
+    for module in (pages, auth, metrics, rules, incidents, apps, services, notifications, cleanup, users):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

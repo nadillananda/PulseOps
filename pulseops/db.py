@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS notification_log (
     error       TEXT NOT NULL DEFAULT ''
 );
 
+-- Alert rules an admin changed from the dashboard. NULL means "keep the default".
+CREATE TABLE IF NOT EXISTS rule_settings (
+    kind       TEXT PRIMARY KEY,
+    threshold  REAL,
+    horizon_s  REAL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    updated_ts REAL NOT NULL,
+    updated_by TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     username            TEXT NOT NULL UNIQUE COLLATE NOCASE,

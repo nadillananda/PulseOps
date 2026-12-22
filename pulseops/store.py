@@ -91,6 +91,23 @@ class Store:
         return self.db.all(
             "SELECT ts, username, category, path, size FROM cleanup_actions ORDER BY id DESC LIMIT ?", (limit,))
 
+    # Alert rule settings
+
+    def rule_settings(self) -> Dict[str, dict]:
+        return {row["kind"]: row for row in self.db.all("SELECT * FROM rule_settings")}
+
+    def save_rule_setting(self, kind: str, threshold: Optional[float], horizon_s: Optional[float], enabled: bool,
+                          by: str, now: float) -> None:
+        self.db.execute(
+            "INSERT INTO rule_settings (kind, threshold, horizon_s, enabled, updated_ts, updated_by) VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (kind) DO UPDATE SET threshold = excluded.threshold, horizon_s = excluded.horizon_s,"
+            " enabled = excluded.enabled, updated_ts = excluded.updated_ts, updated_by = excluded.updated_by",
+            (kind, threshold, horizon_s, int(enabled), now, by),
+        )
+
+    def delete_rule_setting(self, kind: str) -> None:
+        self.db.execute("DELETE FROM rule_settings WHERE kind = ?", (kind,))
+
     # Notifications
 
     def log_notification(self, ts: float, channel: str, event: str, incident_id: Optional[int], ok: bool,

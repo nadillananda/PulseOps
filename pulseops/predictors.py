@@ -5,7 +5,7 @@ import asyncio
 import logging
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from pulseops.attribution import Cause, is_clear
@@ -260,6 +260,53 @@ def _mb(value: float) -> str:
     return f"{value / 1024:.1f} GB" if value >= 1024 else f"{value:.0f} MB"
 
 
+APP_LEAK_KIND = "app_leak"  # the settings key for every "Memory leak in <app>" incident
+HORIZON_LIMITS_S = (5 * 60, 7 * 24 * 3600)
+
+
+@dataclass(frozen=True)
+class RuleSetting:
+    """What an admin changed. None keeps the default."""
+
+    threshold: Optional[float] = None
+    horizon_s: Optional[float] = None
+    enabled: bool = True
+
+
+def threshold_limits(rule: AnyRule) -> Optional[Tuple[float, float]]:
+    """Allowed range when an admin changes the limit, or None when the limit is fixed."""
+    if isinstance(rule, AppLeakRule):
+        return (1.0, 100.0)  # % of RAM per hour
+    if isinstance(rule, Rule) and rule.latest_only:
+        return (1.0, 10.0)  # failed checks in a row
+    if isinstance(rule, (Rule, PressureRule)) and rule.unit == "%":
+        return (1.0, 100.0)
+    if isinstance(rule, Rule) and rule.unit == "ms":
+        return (50.0, 60_000.0)
+    return None
+
+
+def has_horizon(rule: AnyRule) -> bool:
+    return isinstance(rule, PressureRule) or (isinstance(rule, Rule) and rule.forecast and rule.horizon_s > 0)
+
+
+def apply_setting(rule: AnyRule, setting: Optional[RuleSetting]) -> AnyRule:
+    if setting is None:
+        return rule
+    if isinstance(rule, AppLeakRule) and setting.threshold is not None:
+        return replace(rule, min_ram_share_per_hour=setting.threshold / 100)
+    changes = {}
+    if setting.threshold is not None and threshold_limits(rule):
+        changes["threshold"] = setting.threshold
+    if setting.horizon_s is not None and has_horizon(rule):
+        changes["horizon_s"] = setting.horizon_s
+    return replace(rule, **changes) if changes else rule
+
+
+def rule_kind(rule: AnyRule) -> str:
+    return APP_LEAK_KIND if isinstance(rule, AppLeakRule) else rule.kind
+
+
 class IncidentEngine:
     def __init__(
         self, store: Store, rules: Sequence[AnyRule] = DEFAULT_RULES, resolve_after_s: float = 60.0,
@@ -275,13 +322,36 @@ class IncidentEngine:
         # () -> the latest app snapshot, for app leak incidents. None turns them off.
         self.apps = apps
         self.last_ids: Dict[str, int] = {}  # kind -> id of the incident the last change was about
+        self.settings: Dict[str, RuleSetting] = {}
+        self.reload_settings()
+
+    def reload_settings(self) -> None:
+        """Pick up limits changed from the dashboard (stored, so they survive restarts)."""
+        self.settings = {kind: RuleSetting(row["threshold"], row["horizon_s"], bool(row["enabled"]))
+                         for kind, row in self.store.rule_settings().items()}
+
+    def enabled(self, kind: str) -> bool:
+        setting = self.settings.get(kind)
+        return setting is None or setting.enabled
+
+    def current_rules(self, now: Optional[float] = None) -> List[AnyRule]:
+        """The rules as they apply now on this machine, with admins' changes, including disabled ones."""
+        now = time.time() if now is None else now
+        rules = [apply_setting(r, self.settings.get(r.kind)) for r in self._effective_rules(now)]
+        if self.apps is not None:
+            rules.append(apply_setting(APP_LEAK, self.settings.get(APP_LEAK_KIND)))
+        return rules
 
     def run_once(self, now: Optional[float] = None) -> List[Tuple[str, str]]:
         """Evaluate every rule. Returns what changed, e.g. [("opened", "cpu_overload")]."""
         now = time.time() if now is None else now
         changes: List[Tuple[str, str]] = []
-        for rule in self._effective_rules(now):
-            if isinstance(rule, PressureRule):
+        for rule in self.current_rules(now):
+            if isinstance(rule, AppLeakRule):
+                continue  # handled per app below
+            if not self.enabled(rule.kind):
+                finding = None  # switched off: any open incident resolves after the quiet period
+            elif isinstance(rule, PressureRule):
                 since = now - rule.window_s
                 finding = evaluate_pressure(rule, self.store.series(rule.metric, since, now),
                                             self.store.series(rule.level_metric, since, now), now)
@@ -322,8 +392,9 @@ class IncidentEngine:
 
     def _app_leaks(self, now: float, changes: List[Tuple[str, str]]) -> None:
         # A memory exhaustion incident already names the culprit; one alert is enough.
-        findings = {} if self.store.open_incident("memory_exhaustion") else \
-            evaluate_app_leaks(APP_LEAK, self.apps(), now)
+        rule = apply_setting(APP_LEAK, self.settings.get(APP_LEAK_KIND))
+        quiet = not self.enabled(APP_LEAK_KIND) or self.store.open_incident("memory_exhaustion")
+        findings = {} if quiet else evaluate_app_leaks(rule, self.apps(), now)
         open_kinds = {i["kind"] for i in self.store.incidents(status="open", limit=200)[0]
                       if i["kind"].startswith(APP_LEAK.kind_prefix)}
         for kind in sorted(open_kinds | set(findings)):

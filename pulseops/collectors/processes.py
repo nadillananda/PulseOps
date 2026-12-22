@@ -10,7 +10,6 @@ import asyncio
 import ctypes
 import ctypes.util
 import logging
-import os
 import re
 import sys
 import threading

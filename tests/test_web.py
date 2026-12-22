@@ -6,8 +6,6 @@ from fastapi.testclient import TestClient
 from conftest import ADMIN_PW, VIEWER_PW, sign_in
 
 from pulseops.collectors.processes import Proc, Scan
-from pulseops.config import Settings
-from pulseops.web import create_app
 
 # Authentication
 

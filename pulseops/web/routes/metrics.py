@@ -10,7 +10,6 @@ from fastapi.responses import Response, StreamingResponse
 
 from pulseops.accounts import Session
 from pulseops.forecast import bucketize
-from pulseops.predictors import DEFAULT_RULES, MEMORY_PRESSURE
 from pulseops.web.csvexport import csv_response, utc
 from pulseops.web.deps import current_session, require_user
 from pulseops.web.routes.apps import apps_top
@@ -72,16 +71,6 @@ def export(
             rows.setdefault(round(t, 3), [None] * len(names))[col] = round(v, 4)
     return csv_response(label, ["time_utc", "unix_time", *names],
                         ([utc(t), t, *("" if v is None else v for v in values)] for t, values in sorted(rows.items())))
-
-
-@router.get("/rules")
-def rules(_: Session = Depends(require_user)) -> list:
-    # Anomaly rules have no fixed threshold: they compare against recent history.
-    return [
-        {"kind": r.kind, "title": r.title, "metric": r.metric, "source": r.source, "unit": r.unit,
-         "threshold": getattr(r, "threshold", None), "horizon_s": getattr(r, "horizon_s", None)}
-        for r in (*DEFAULT_RULES, MEMORY_PRESSURE)
-    ]
 
 
 @router.get("/stream")

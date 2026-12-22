@@ -40,3 +40,11 @@ class UserUpdateIn(Strict):
 class TrashIn(Strict):
     # Ids from the last scan, never paths: the server decides what each id points to.
     ids: Annotated[List[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]], Field(min_length=1, max_length=1000)]
+
+
+class RuleUpdateIn(Strict):
+    """Any of the three; the rest stays as it is."""
+
+    threshold: Optional[Annotated[float, Field(allow_inf_nan=False)]] = None
+    horizon_minutes: Optional[Annotated[int, Field(ge=1, le=7 * 24 * 60)]] = None
+    enabled: Optional[bool] = None

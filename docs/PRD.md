@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e) |
+| Status | v0.5 built: app attribution (5), cleanup (5b), CSV export (5c), health checks and Redis (5d), notifications (5e), alert rules (5f) |
 | Last updated | 2026-12-23 |
 | Repository | github.com/nadillananda/PulseOps |
 
@@ -354,6 +354,23 @@ incidents it opened as signed webhooks and as emails (likely cause, time left, l
 button worked from the browser with the secret part of the URL hidden on the page. Not checked
 against real Slack or a real mail provider: that needs your webhook URL or mail account.
 
+## 5f. Feature: alert rules from the dashboard (v0.5)
+
+The right limit depends on the machine: 90 % CPU is normal for a build server.
+
+| ID | Requirement | Status |
+|---|---|---|
+| L1 | The Settings page lists every rule as it applies on this machine (on macOS, memory exhaustion is the memory-pressure rule), with search. | Done |
+| L2 | Admins can change a rule's limit, how far ahead it warns (5 min to 7 days, for rules that forecast) and switch it off. Changes save at once, are kept in the database across restarts, and apply from the next prediction run. | Done |
+| L3 | Limits are checked on the server: 1–100 for percentages, 50–60 000 ms for response times, 1–10 failed checks in a row; fixed rules (unreachable) and spike rules can only be switched on or off. | Done |
+| L4 | A switched-off rule raises nothing new, and its open incident resolves after the usual quiet minute. | Done |
+| L5 | Each changed rule shows who changed it, the default, and a Reset button; every change is logged with the admin's name. Viewers can read the rules (charts draw the limits) but not change them. | Done |
+| L6 | The "Memory leak in an app" warning has its own setting (% of RAM per hour, default 10). | Done |
+
+Checked in headless Chrome with an Indonesian-locale browser: limits show as plain numbers (a
+locale-formatted "1.000" would have been read as 1), saving and resetting work, and out-of-range
+values are refused with a message.
+
 ## 6. Success measures
 
 | Measure | Result (2026-12-22) |
@@ -425,7 +442,7 @@ pulseops/
 │   ├── security.py     Security headers, body limit, origin check, login throttle
 │   ├── deps.py         Session and role dependencies
 │   ├── schemas.py      Request bodies (strict validation)
-│   └── routes/         auth, users, metrics, incidents, apps, services, notifications, cleanup, pages
+│   └── routes/         auth, users, metrics, rules, incidents, apps, services, notifications, cleanup, pages
 └── static/
     ├── index.html, login.html, reset.html
     ├── css/app.css     Design tokens (dark + light) and all components
@@ -457,9 +474,11 @@ pulseops/
 | `reset_tokens` | sha256 of the token, user, expiry, used flag |
 | `app_samples` (v0.3) | Per-app memory and CPU history, kept 24 h |
 | `incident_causes` (v0.3) | Likely causes saved with each incident |
+| `cleanup_actions` (v0.4) | What was moved to the Trash, by whom, and its size |
+| `notification_log` (v0.5) | Each notification sent or failed: channel, event, incident, error type (last 500) |
+| `rule_settings` (v0.5) | Alert rules changed from the dashboard: limit, warn-ahead time, on/off, who and when |
 
 ## 8. Future work
 
-- Rule thresholds editable from the dashboard.
 - Remote agents reporting to one server.
 - Disk full attribution: which folders grew (needs a safe, bounded directory scan).

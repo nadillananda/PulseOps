@@ -196,6 +196,9 @@ Set in the environment or in `.env` (see [.env.example](.env.example)). Command-
 
 ## Alert rules
 
+Defaults below. Admins can change a rule's limit, how far ahead it warns, or switch it off on the
+**Settings** page; changes are kept across restarts.
+
 | Rule | Fires when |
 |---|---|
 | CPU overload | CPU over 90 %, or trending there |

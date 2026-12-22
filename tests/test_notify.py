@@ -7,9 +7,8 @@ import threading
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
-from conftest import ADMIN_PW, VIEWER_PW, sign_in
+from conftest import ADMIN_PW, sign_in
 from pulseops import notify
 from pulseops.config import Settings
 from pulseops.notify import Message, Notifier, NotifySettings, send_email, send_slack, send_webhook, summary
